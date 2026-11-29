@@ -203,6 +203,28 @@ export const TUNING = {
     // The phone's swing reader for a putting stroke (sent as party.public.swing): small and slow.
     reader: { still: 12, start: 15, minBack: 3, reverse: 12, minHit: 20, backMs: 4000, downMs: 2000, axisPrior: 3 }
   },
+  // Mini golf (minigolf.js): the putting green's roll and cup, on felt with walls and toys.
+  mini: {
+    base: 0.18, // the felt sits this high above the range (m)
+    roll: 0.62, // m/s² of rolling friction: the felt is as quick as the green
+    sandDrag: 5, // sand slows it this many times faster
+    bounce: 0.72, // off a wall or a moving toy: this much of the speed into it comes back…
+    slide: 0.92, // …and this much of the speed along it is kept
+    landKeep: 0.82, // a ball landing from a jump keeps this much of its pace
+    launch: 0.3, // m/s: the surface has to fall away this much faster than the ball can follow before it flies
+    wallH: 0.12, // walls stand this high above the surface beside them (m)
+    wallPiece: 0.25, // walls are cut into pieces this long, each as high as the surface under it
+    wallThick: 0.06, // walls are this thick (m), on their line…
+    toyThick: 0.05, // …and the moving toys' bars this thick
+    tunnelMouth: 0.16, // m: a tunnel's mouth takes a ball this close to its middle
+    tunnelKeep: 0.9, // out of a tunnel with this much of the speed it went in with…
+    tunnelMin: 0.8, // …but never slower than this (m/s): it always comes out
+    range: 8, // m on the flat for a full bar, when the hole doesn't say
+    maxTime: 40, // s: a roll ends after this long whatever happens
+    rollSpeed: 1, // played back at real time, so the toys on screen move with the ball
+    strokes: 6, // after this many on a hole it's picked up, scoring one more
+    aimMax: 180 // aim anywhere: a bank shot can go any way
+  },
   flick: { full: 2600, faceGain: 0.6 }, // mouse/touch: px/s for a full-power flick
   camera: { back: 5.2, height: 1.9, side: 0.9, follow: 14, followHeight: 4.5, fov: 52 },
   flightSpeed: 1.6, // the ball flies this much faster than real time (arcade)

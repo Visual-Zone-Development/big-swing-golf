@@ -153,6 +153,53 @@ flowchart LR
     next -->|no| results["Results: totals, n/10 called, calledBest"]
 ```
 
+## Mini golf: the engine
+Mini golf is the putting green's stroke and roll on toy holes (0.18.0: the engine and four test holes; the first real course is next). For now it's in *What are we playing?* only with `?minigolf` in the address.
+
+- **A hole is data** (`src/minigolf-holes.js`, metres from the hole's origin, z up the hole): its `outline` (walls all round) and more `walls` inside, `tee`, `cup`, the line it's aimed up from the tee (`aim`), how far a full bar rolls on the flat (`range`), and its pieces: `ramps`, raised or sunken `levels`, `tunnels`, `movers`, `sand` and `water`. `placeHole()` puts it in the world (on the range's fairway, left of the tee, clear of the practice green) and gives it a surface (`height`, `surface`, `reach`) that stands in for a green (`green.js`), so the putting code (the read of feet and slope, the cup, the golfer's stance, the camera) works on it as on any green.
+- **The roll** (`miniRoll()` in `src/minigolf.js`) is the green's: the same friction (the felt is as quick as the green), the slope's pull (5/7 g), and the cup (`meetCup()`, now shared with the green): drawn in when slow and near, lip-outs off the very edge, hops when much too fast. On top of it:
+  - **Walls:** every hole is walled all round. A ball bounces off at the mirrored angle: 72% of the speed into the wall comes back, 92% of the speed along it is kept. It moves in steps short enough (a third of its radius) that it can't pass through a wall at any speed; walls are 6 cm thick and the ball meets their face.
+  - **Ramps and levels:** the surface rises along a ramp and sits flat on a level. The ball slows going up and runs back down if it hasn't the pace. Walls step up with the surface under them (cut into 25 cm pieces, each 12 cm above the highest surface beside it).
+  - **The jump:** where the surface falls away faster than the ball can follow (the end of a kicker ramp), it flies, then lands keeping 82% of its pace. A ball flying over a wall clears it; off the hole it's a penalty.
+  - **Tunnels:** a ball moving into a tunnel's mouth (within 16 cm of its middle) disappears and comes out of the far end a moment later (the length over its speed), going the far end's way at 90% of its speed (never under 0.8 m/s).
+  - **Moving toys** on the hole's clock (`moversAt()`), so the same putt at the same moment always does the same thing: a **windmill** whose blades shut its gap while one hangs down (about a third of the time), a **sliding gate** that opens and shuts a gap in a wall, a **spinning bar**. A ball bounces off a moving toy as off a wall, but against the toy's own movement (a bar sweeping into it knocks it on).
+  - **Sand** slows the ball 5× faster. **Water** and **off the hole**: a penalty stroke, played again from where the putt was taken.
+- **The rules** (the decisions #9 left open, for now): whoever is farthest from the cup putts next (everyone tees off in seat order), up to 6 strokes a hole (then picked up, scoring 7), a scorecard against par and a best per name for a full round (`miniBest`). No gimmes, no read of the putt (walls and toys), and the aim turns all the way round (±180°, three times as fast as on the green) for bank shots; from the tee it starts on the hole's own line, after that at the cup. The aim line stops at the first wall it meets.
+- **Every input:** the phone's putting stroke (its bar scaled to the hole's `range`), the meter on a controller's or the keyboard's A, and the pull-down-and-flick with a mouse or touch.
+- **The look** (`src/minigolf-view.js`, built the first time a hole is played): teal felt on a wooden plinth (lighter on ramps, deeper on decks, a soft checker so it reads as a surface), chunky wooden walls with a pale top rail stepping up with the surface, sand, water, round purple pipe mouths, a tee mat, a cream windmill with a coloured roof and blades, a coloured gate and bar on a post. The toys move with the hole's clock, which runs with the ball while it rolls (mini golf plays back at real time).
+- **The camera** frames the whole hole from above and behind its tee end (44° down), so the bank angles read from the couch, and stays there while the ball rolls.
+- **Light mode:** on the build server's software renderer, the busiest test holes draw 68–76 calls and run as fast as the putting green (7.4–7.9 frames a second there against the green's 6.8, 99 calls).
+
+| Test hole | Par | Pieces |
+|---|---|---|
+| 1 **Bank Shot** | 2 | Walls: up a lane and round the corner off the far wall; sand by the cup |
+| 2 **Up and Over** | 3 | A ramp onto a raised deck, a kicker at its end, a pond to fly over, a lower green beyond |
+| 3 **Tunnel Vision** | 3 | A wall right across with a pipe through it on the left; a spinning bar before the cup |
+| 4 **Windmill Lane** | 3 | A sliding gate that opens and shuts the gap in one wall; a windmill whose blades shut the next |
+
+```mermaid
+flowchart TD
+    putt[Putt: speed and line] --> step[Step: a third of the ball's radius at most]
+    step --> air{In the air?}
+    air -->|no| ground["slope's pull, friction (sand 5×), the cup's draw"]
+    ground --> drop{surface falls away<br/>faster than it can follow?}
+    drop -->|yes| fly[it flies]
+    drop -->|no| follow[it follows the surface]
+    air -->|yes| fall[gravity; lands keeping 82%]
+    follow --> hit
+    fly --> hit
+    fall --> hit
+    hit["walls and the toys at this moment<br/>(bounce, pushed clear)"] --> where{where is it?}
+    where -->|off the hole or in water| penalty[penalty: +1, again from where it was putted]
+    where -->|tunnel mouth| tunnel[out of the far end a moment later]
+    where -->|over the cup| cup{slow enough?}
+    cup -->|yes| holed[in]
+    cup -->|no| step
+    where -->|stopped| rest[it lies there]
+    where -->|rolling| step
+    tunnel --> step
+```
+
 ## Controls
 | Input | Action |
 |---|---|
@@ -389,6 +436,8 @@ Club swish, impact crack (brighter and with a chime for a pure full strike), bal
 - `shot.test.mjs`: distances per club, half swings, curves, aim, shot names, power settings, help, overswing, target scoring, called targets (the bonus on the called green, another green without it, a miss's distance from the target; 500 seeds of the called order: every green twice, no repeats, no three short or long in a row, the same seed the same order); a drive hops twice and trickles out rather than stopping dead.
 - `course.test.mjs`: the course (three holes, par 11, on their own ground off the range, each tee on the flat and each pin on its own raised green; every trap lies as sand or water; the sea runs down the right of the first and the bay crosses the second; each hole played with the clubs the game picks: the drive round the first's bend, the carry over the bay and a half swing that splashes, the lay-up and the pitch over the pond; sand stops a ball within a few metres; a round scored over its holes and read against par); a ball onto the hills settles within a few seconds; the hole (par 4, about 290 yards, the pin on a raised green); a good drive finds the fairway and the picked club reaches the green; a slow ball over the cup drops in, a fast one doesn't; farthest plays next (tee in seat order, holed-out and disconnected players skipped); score names and the scoreboard; the club for a distance.
 - `courses.test.mjs`: courses as data: Seaside's ground (every height and lie on a 3.7 × 3.3 m grid over the range and the course) and its shots (every club, face and aim from the range and each tee) match fingerprints taken from 0.17.0, before it was data; every course survives `JSON.stringify` (only data); playing Test Flats swaps the holes, par and ground (flat, no sea) and its patch is `ice`; a drive onto the ice runs more than twice as far as on its fairway; the picker hides the test course without `?testcourse`.
+- `minigolf.test.mjs`: the mini golf engine on its test holes: the holes are only data; over 1,000 putts at every angle and at full pace never pass through a wall (one flying over it off the jump may), and at no moment of any putt does the ball overlap the windmill, the gate or the bar; off a wall at the mirrored angle and slower; up the ramp onto the deck, and a gentle putt rolls back down; off the kicker over the pond with pace, into it without; in the tunnel's mouth and out beyond the wall, while straight up the middle meets the wall; the same putt at the same moment is the same, and timing decides whether it gets past the gate and the windmill (shut about a third of the time) and the bar; sand slows it; water is a penalty.
+- `tv.test.mjs` also plays mini golf (with `?minigolf`): a phone on the four test holes (aimed up the hole's own line from the tee, a splash and its penalty back on the tee, through the tunnel, a scorecard and a best), and the keyboard's meter, a controller's (a stubbed standard pad) and a mouse flick each taking a putt, with the aim turning past the green's 25°.
 - `tv.test.mjs` also covers the course picker (the phones' cards, the TV's card with the picture, holes, par and best round, Back, words that fit at every text size), Test Flats built only once it's picked and played through with its own bests, and old round bests carried over to Seaside.
 - `phone.test.mjs`: the real phone page with faked sensors: SET and swing sends the shot, live angle, clubs and aim, the touch pad, someone else's turn, the called green in the Target challenge.
 - `terrain.test.mjs`: the range is flat (apart from the course's greens), hills left, sea right and past the end; a big slice splashes and stays in the sea, a hook lands on the hillside, a straight drive stays dry.
@@ -411,6 +460,7 @@ Club swish, impact crack (brighter and with a chime for a pure full strike), bal
 The game started in the `my-pushplay-games` workshop and was moved into its own repo with its history. That repo is now `Visual-Zone-Development/big-swing-golf` (called `seaside-swing` until 0.10.1), and the launcher follows it.
 
 ## Changelog
+- 0.18.0: **Courses are data, with a course picker.** A course is one plain-data file (`src/courses/`): its holes, its ground, its own lies and what stands on it. *The course* now asks **Which course?**, with each course's picture drawn from its data, and bests are kept per course (your old round bests are Seaside's). Seaside plays and looks exactly as before. A hidden test course (`?testcourse`) proves it with two flat holes and a strip of ice. **The mini golf engine:** walls the ball bounces off and never passes through, ramps and raised decks, a jump over a pond, tunnels, a windmill, a sliding gate and a spinning bar on the hole's own clock, sand and water; four test holes to try them (`?minigolf`), with the phone, a controller, the keyboard, a mouse or touch.
 - 0.17.0: **The Target challenge calls your target.** Every ball, the game calls one of the five greens (each twice in ten balls, a mixed order that's the same for everyone), aims at it and picks the club; a gold beam and ring mark it on the range, a tag over its flag and a ring on the shot map say which, and the phone says *Go for the 135 yd green!*. Landing on it scores double (*Called it!*); another green still scores, without the bonus (*Wrong green*). Results count how many landed on the called green. Bests start afresh for the new scoring (the old free-for-all bests are kept in the save, not shown). **A clearer Line-up**: the safety tips as three cream cards the first time in a party and three slim reminders after; a card per player with their level, a ✓ Ready bar and a lime ring; one line saying who it's waiting for; and one gold Start button that fills while the tips are read and never covers anything (it used to cover the instruction). Playing on this screen with a mouse or touch, the level pill's ‹ › change it.
 - 0.16.0: **Your phone remote follows you into the game.** The runtime files are on kit v24: a phone that is already the launcher's remote joins the party without a second room code, and goes back to being the remote when you quit. The phone pad can use the kit's shared controller layouts.
 - 0.15.0: **Difficulty for each player: Easy, Normal or Pro.** Pick it in the new **Line-up** before every game: everyone's card on the TV shows their level and whether they're ready, and each phone picks its level, outfit and swing there, sees everyone else's picks, and taps I'm ready. The safety tips are part of it on a party's first game (it replaces the safety screen). Controllers and play on this screen use ◀ ▶. The pause menu also changes it for whoever is up. It's remembered by name. Easy needs a gentler swing, straightens shots more, has a slower meter with a wider sweet spot, a cup that catches firmer putts and pulls in near misses, and 5 ft gimmes. Pro needs a bigger swing, gives no straight-shot help and no putt read, has a faster meter with a narrower sweet spot, a cup that only takes gentle putts, and no gimmes. Normal plays as before. It replaces the *Swing power needed* and *Straight shot help* settings, which were for the whole machine: anyone who had changed them starts on Normal. The TV shows *Easy* or *Pro* on the player's name tag over the golfer and on the results card.

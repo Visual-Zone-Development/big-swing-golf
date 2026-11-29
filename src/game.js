@@ -34,6 +34,8 @@ import { fairwayHalf, groundHeight, lieAt } from './terrain.js'
 import { clubFor, COURSE, courseStandings, DEF, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, scoreName, toPar, useCourse, yardsToPin } from './course.js'
 import { courseById, pickable } from './courses/index.js'
 import { lieRule } from './links.js'
+import { miniRoll, placeHole, toWall } from './minigolf.js'
+import { TEST_HOLES } from './minigolf-holes.js'
 import { greenReach } from './green.js'
 import { calledOrder, scoreLanding, standings } from './targets.js'
 import { LEVEL_OPTIONS, levelId, LEVELS, levelOf } from './levels.js'
@@ -143,6 +145,7 @@ const state = {
   banner: null, // { text, sub, color, t }
   resultTime: 0,
   lit: -1, // the green that was just hit
+  miniClock: 0, // Mini golf: the hole's clock (s), which moves its toys
   called: [], // Target challenge: the green called for each ball (calledOrder), the same for everyone
   recent: [], // the session's shots for the map: { x, z, color }
   safe: new Set(), // phones that have read the safety tips this party
@@ -150,7 +153,7 @@ const state = {
   tipsGame: false, // this Line-up shows the safety tips (someone hasn't read them yet this party)
   lineupTime: 0
 }
-window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get coursePickMenu() { return coursePickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout } }
+window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get coursePickMenu() { return coursePickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout }, get miniHole() { return isMini() ? miniHole() : null } }
 const debug = new URLSearchParams(location.search).has('debug')
 
 const MODES = [
@@ -167,6 +170,14 @@ const MODES = [
     }
   }
 ]
+/**
+ * Mini golf (minigolf.js): only its test holes so far, one or two of the engine's pieces each, and
+ * only with ?minigolf in the address until the first real mini golf course is built.
+ */
+const MINI_ON = /[?&]minigolf\b/.test(globalThis.location?.search ?? '')
+const MINI = TEST_HOLES.map((def) => placeHole(def))
+const MINI_PAR = MINI.reduce((a, h) => a + h.par, 0)
+if (MINI_ON) MODES.push({ value: 'mini', label: 'Mini golf', title: `Mini golf: test holes · par ${MINI_PAR}` })
 const HANDS = [
   { value: 'R', label: 'Right-handed' },
   { value: 'L', label: 'Left-handed' }
@@ -207,9 +218,10 @@ const MODE_SHORT = {
   targets: 'Ten balls, each at the green we call',
   putting: 'A fresh putt every turn',
   putts: 'Nine holes on the green, fewest putts',
-  course: 'Real holes and par: then pick a course'
+  course: 'Real holes and par: then pick a course',
+  mini: 'Walls, ramps, a jump, a tunnel and a windmill'
 }
-const MODE_ICON = { practice: '🏌️', targets: '🎯', putting: '⛳', putts: '🏆', course: '🌊' }
+const MODE_ICON = { practice: '🏌️', targets: '🎯', putting: '⛳', putts: '🏆', course: '🌊', mini: '🌀' }
 /**
  * "What are we playing?": after everyone has joined (or for play on this screen), from the pause
  * menu and from the results. On the TV it's the clubhouse rail; on every phone big cards
@@ -383,10 +395,13 @@ const isCourse = () => state.mode === 'course'
 const hole = () => HOLES[Math.min(state.hole, HOLES.length - 1)]
 const onGreen = (s) => Boolean(s?.ball) && greenReach(s.ball.x, s.ball.z, hole().green) < 1 + hole().green.fringe + 0.35
 /** Putting now: the putting modes, or the course with the ball on the green. */
-const isPutting = () => state.mode === 'putting' || state.mode === 'putts' || (isCourse() && onGreen(seat()))
+const isMini = () => state.mode === 'mini'
+/** The mini golf hole being played (minigolf.js placeHole). */
+const miniHole = () => MINI[Math.min(state.hole, MINI.length - 1)]
+const isPutting = () => state.mode === 'putting' || state.mode === 'putts' || isMini() || (isCourse() && onGreen(seat()))
 const isPutts = () => state.mode === 'putts'
 /** The green this seat putts on: the course's, or the practice green. */
-const greenOf = () => (isCourse() ? hole().green : GREEN)
+const greenOf = () => (isMini() ? miniHole().G : isCourse() ? hole().green : GREEN)
 const PT = TUNING.putting
 /** A seat's putt for the view: from, cup, the aimed direction (radians) and the green. */
 const puttOf = (s) => (s?.ball && s.cup ? { from: s.ball, cup: s.cup, dir: ((bearing(s.ball, s.cup) + (s.paim ?? 0)) * Math.PI) / 180, green: greenOf() } : null)
@@ -412,6 +427,13 @@ function toTee(s) {
   s.strokes = 0
   s.done = false
 }
+/** Mini golf: put a seat on the current hole's tee. */
+function toMiniTee(s) {
+  s.ball = { ...miniHole().tee }
+  s.cup = { ...miniHole().cup }
+  s.strokes = 0
+  s.done = false
+}
 /** Put a seat on the challenge's current hole, at its start. */
 function toHole(s) {
   const h = holeAt(state.hole)
@@ -434,6 +456,12 @@ party.on('join', (p) => {
   if ((state.screen === 'playing' || state.screen === 'paused') && state.seats[0]?.kind !== 'tv' && !state.seats.some((s) => s.id === p.id)) {
     const s = newSeat(p, state.seats.length)
     if (isPutts()) toHole(s) // a latecomer starts on the hole being played
+    if (isMini()) {
+      // A latecomer takes the most there is on each hole already played, and can't set a best.
+      for (let i = 0; i < state.hole; i++) s.card[i] = TUNING.mini.strokes + 1
+      s.late = state.hole > 0
+      toMiniTee(s)
+    }
     if (isCourse()) {
       // A latecomer takes a double bogey on each hole already played, and can't set a best.
       for (let i = 0; i < state.hole; i++) s.card[i] = HOLES[i].par + 2
@@ -503,10 +531,12 @@ function newGame() {
   state.called = isTargets() ? calledOrder((Math.random() * 2 ** 32) >>> 0) : []
   if (isPutts()) state.seats.forEach(toHole)
   if (isCourse()) state.seats.forEach(toTee)
+  if (isMini()) state.seats.forEach(toMiniTee)
+  state.miniClock = 0
   state.turn = 0
   state.recent = []
   view.clearMarks()
-  state.banner = isCourse() ? holeBanner() : null
+  state.banner = isCourse() ? holeBanner() : isMini() ? miniBanner() : null
   state.screen = 'playing'
   party.public.paused = false
   sfx.music(true)
@@ -530,6 +560,8 @@ function stepLevel(s, d) {
   const i = clamp(LEVELS.indexOf(s.level) + d, 0, LEVELS.length - 1)
   if (LEVELS[i] !== s.level) pickLevel(s, LEVELS[i])
 }
+/** Mini golf: what a hole is, as it starts. */
+const miniBanner = () => ({ text: `Hole ${state.hole + 1}`, sub: `${miniHole().name} · par ${miniHole().par}`, color: GOLD, t: 0 })
 /** The course: what a hole is, as it starts. */
 const holeBanner = () => ({ text: `Hole ${state.hole + 1}`, sub: `${hole().name} · par ${hole().par} · ${holeYards(hole())} yd`, color: GOLD, t: 0 })
 function soloGame() {
@@ -575,24 +607,34 @@ function startTurn() {
 function setupPutt(s) {
   if (isPutts()) {
     if (!s.ball) toHole(s)
-  } else if (isCourse()) {
-    // On the course's green: putt from where it lies.
+  } else if (isCourse() || isMini()) {
+    // On the course's green, or a mini golf hole: putt from where it lies.
   } else {
     const spot = practicePutt(s.shots.length)
     s.ball = spot.start
     s.cup = spot.cup
   }
+  if (isMini()) {
+    // No read on a mini golf hole (walls and toys): from the tee it's aimed up the hole's own line,
+    // after that at the cup, and the player banks it off whatever they like.
+    s.plan = null
+    s.paim = s.strokes === 0 ? wrapDeg(miniHole().aim - bearing(s.ball, s.cup)) : 0
+    return
+  }
   s.plan = planPutt(s.ball, s.cup, lvl(s).P, greenOf())
   s.paim = puttHelp(s) ? s.plan.aim : 0
 }
-/** Does the game read this seat's putts (Easy and Normal; Pro reads the green alone)? */
-const puttHelp = (s = seat()) => lvl(s).read
+/** An angle in degrees, wrapped to −180…180. */
+const wrapDeg = (d) => ((((d + 180) % 360) + 360) % 360) - 180
+/** Does the game read this seat's putts (Easy and Normal; Pro reads the green alone; never in mini golf)? */
+const puttHelp = (s = seat()) => lvl(s).read && !isMini()
 /**
  * How far (m, on the flat) a full putting bar rolls for this seat's putt: twice the putt, so the
  * middle of the bar is the cup. With the help, the help's pace (the slope allowed for); without
  * it, just the distance (and a little past), so reading the slope is still up to you.
  */
 function puttRange(s) {
+  if (isMini()) return miniHole().range // a full bar on a mini golf hole: the hole says
   if (!s?.ball || !s.cup) return PT.full * FT
   return clamp(puttFlat(s) * PT.range, PT.rangeMin, PT.rangeMax)
 }
@@ -610,6 +652,20 @@ function nextTurn() {
   state.banner = null
   const n = state.seats.length
   if (isPutts()) return nextPutter()
+  if (isMini()) {
+    // Farthest from the cup putts next; everyone on the tee goes in seat order.
+    const i = nextToPlay(state.seats, state.turn, miniHole().cup, connected)
+    if (i >= 0) {
+      state.turn = i
+      return startTurn()
+    }
+    if (state.hole + 1 >= MINI.length) return gameOver()
+    state.hole++
+    state.seats.forEach(toMiniTee)
+    state.turn = Math.max(0, state.seats.findIndex(connected))
+    state.banner = miniBanner()
+    return startTurn()
+  }
   if (isCourse()) {
     // Whoever is farthest from the pin plays next; everyone on the tee goes in seat order.
     const i = nextToPlay(state.seats, state.turn, hole().cup, connected)
@@ -680,6 +736,15 @@ function gameOver() {
         s.newBest = true
       }
     }
+  } else if (isMini()) {
+    save.data.miniBest ??= {}
+    for (const s of state.seats) {
+      if (s.late || s.card.filter((x) => x).length < MINI.length) continue // only a full round counts
+      if (roundTotal(s) < (save.data.miniBest[s.name] ?? Infinity)) {
+        save.data.miniBest[s.name] = roundTotal(s)
+        s.newBest = true
+      }
+    }
   } else if (isPutts()) {
     for (const r of puttStandings(state.seats)) {
       const s = state.seats.find((x) => x.id === r.id)
@@ -742,8 +807,8 @@ function takePutt(sw) {
   // A through-stroke too gentle for the backstroke: the putt is softer than the bar promised.
   if (sw.how === 'phone' && sw.raw) sw = { ...sw, lazy: strokePower(sw.raw, puttStroke(strength, { range })).lazy }
   const dir = bearing(s.ball, s.cup) + s.paim + startLine(clean)
-  const roll = rollPutt(s.ball, dir, speed, s.cup, L.P, greenOf())
-  state.shot = { putt: true, roll, t: 0, landed: false, seat: s, from: { ...s.ball }, cup: { ...s.cup }, dir, speed, input: { ...sw, ...clean } }
+  const roll = isMini() ? miniRoll(miniHole(), s.ball, dir, speed, state.miniClock, L.P) : rollPutt(s.ball, dir, speed, s.cup, L.P, greenOf())
+  state.shot = { putt: true, roll, t: 0, landed: false, seat: s, from: { ...s.ball }, cup: { ...s.cup }, dir, speed, input: { ...sw, ...clean }, clock0: state.miniClock, bounced: 0 }
   state.phase = 'flight'
   state.follow = 0.5
   state.meter = null
@@ -768,7 +833,8 @@ function aimControls(dt) {
   const ax = (Math.abs(input.x) > 0.25 ? input.x : 0) + (Math.abs(pad.x ?? 0) > 0.25 ? pad.x : 0) + (Number(phone.ax) || 0) + (touching(TOUCH.aimL) ? -1 : 0) + (touching(TOUCH.aimR) ? 1 : 0)
   if (ax && state.phase === 'aim' && isPutting()) {
     const before = Math.round(s.paim * 2)
-    s.paim = clamp(s.paim + clamp(ax, -1, 1) * PT.aimSpeed * dt, -PT.aimMax, PT.aimMax)
+    const most = isMini() ? TUNING.mini.aimMax : PT.aimMax // mini golf: any way at all, for bank shots
+    s.paim = clamp(s.paim + clamp(ax, -1, 1) * PT.aimSpeed * (isMini() ? 3 : 1) * dt, -most, most)
     if (Math.round(s.paim * 2) !== before) sfx.tick(0.2)
   } else if (ax && state.phase === 'aim') {
     const before = Math.round(s.aim)
@@ -856,7 +922,8 @@ function ballAt(points, t) {
   const a = points[i]
   const b = points[Math.min(points.length - 1, i + 1)]
   const k = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 0
-  return { pos: { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), z: lerp(a.z, b.z, k) }, n: i + 1 }
+  // In a mini golf tunnel (both ends hidden): out of sight.
+  return { pos: { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), z: lerp(a.z, b.z, k), hidden: Boolean(a.hidden && b.hidden) }, n: i + 1 }
 }
 
 function flightUpdate(dt) {
@@ -908,10 +975,20 @@ function flightUpdate(dt) {
 function rollUpdate(dt) {
   const sh = state.shot
   const pts = sh.roll.points
-  sh.t = Math.min(sh.roll.rest.t, sh.t + dt * PT.rollSpeed)
+  sh.t = Math.min(sh.roll.rest.t, sh.t + dt * (isMini() ? TUNING.mini.rollSpeed : PT.rollSpeed))
   const { pos, n } = ballAt(pts, sh.t)
   sh.pos = pos
   sh.trailN = n
+  if (isMini()) {
+    // The toys move on with the ball; a knock off a wall or a toy, a landing off the jump.
+    state.miniClock = sh.clock0 + sh.t
+    const bounces = sh.roll.bounces
+    while (sh.bounced < bounces.length && bounces[sh.bounced].t <= sh.t) {
+      const b = bounces[sh.bounced++]
+      if (b.kind === 'land') sfx.land(false)
+      else sfx.tick(Math.min(1, b.speed / 3))
+    }
+  }
   if (sh.t >= sh.roll.rest.t) finishPutt()
 }
 
@@ -935,7 +1012,34 @@ function finishPutt() {
     sfx.miss()
     if (how.left > 6) view.react(s.look, 'sad')
   }
-  if (isPutts()) {
+  if (isMini()) {
+    s.strokes++
+    let text = r.lipped ? 'Lip out!' : ''
+    let color = INK
+    if (r.holed) {
+      s.done = true
+      text = scoreName(s.strokes, miniHole().par)
+      sub = s.strokes === 1 ? 'In one!' : `${s.strokes} strokes`
+      color = GOLD
+    } else if (r.water || r.out) {
+      // In the water or off the hole: a penalty stroke, played again from where it was putted.
+      s.strokes++
+      text = r.water ? 'Splash!' : 'Off the hole!'
+      sub = '+1 stroke · play it again from there'
+      color = '#7fd6ff'
+      sfx.splash()
+      view.react(s.look, 'sad')
+    } else s.ball = { x: r.rest.x, z: r.rest.z }
+    if (!s.done && s.strokes >= TUNING.mini.strokes) {
+      s.done = true
+      s.strokes = TUNING.mini.strokes + 1
+      text = 'Picked up'
+      sub = `${s.strokes} on this hole`
+      color = QUIET
+    }
+    if (s.done) s.card[state.hole] = s.strokes
+    state.banner = text ? { text, sub, color, t: 0 } : null
+  } else if (isPutts()) {
     s.strokes++
     let text = r.holed ? (s.strokes === 1 ? 'In!' : 'Holed!') : r.lipped ? 'Lip out!' : how.left < 1.5 ? 'So close!' : ''
     if (r.holed) {
@@ -1248,6 +1352,8 @@ function playUpdate(dt) {
   if (!s) return quitToTitle()
   if (state.phase === 'lineup') return lineupUpdate(dt)
   if (state.banner) state.banner.t += dt
+  // Mini golf: the toys keep moving between putts (during one, the roll moves the clock: rollUpdate).
+  if (isMini() && state.phase !== 'flight') state.miniClock += dt
   if (state.phase === 'aim' || state.phase === 'meter') state.aimFor = (state.aimFor ?? 0) + dt
   // The golfer: follows the phone's swing live, or plays the follow-through after a hit.
   const live = s.kind === 'phone' ? party.inputs[s.id] ?? {} : {}
@@ -1330,14 +1436,14 @@ function publish() {
   // Whatever menu the TV shows, every phone shows too, so nobody has to touch the TV.
   if (state.screen === 'paused') phoneMenus.publish(pauseMenu, 'Paused')
   else if (state.screen === 'settings' && state.from === 'paused') phoneMenus.publish(settingsScreen.menu, 'Settings')
-  else if (state.screen === 'gameover') phoneMenus.publish(overMenu, isCourse() ? 'Round over' : 'Challenge over')
+  else if (state.screen === 'gameover') phoneMenus.publish(overMenu, isCourse() || isMini() ? 'Round over' : 'Challenge over')
   else if (state.screen === 'pick') phoneMenus.publish(pickMenu, 'What are we playing?')
   else if (state.screen === 'coursePick') phoneMenus.publish(coursePickMenu, 'Which course?')
   else phoneMenus.publish(null)
   // Target challenge: the green called for this ball, for every phone.
   const cg = calledGreen(s)
   party.public.called = cg ? { yards: cg.yards, mult: cg.mult, color: cg.color, text: `Go for the ${calledText(cg)} green` } : null
-  party.public.ballsLeft = isTargets() && s ? `${s.name}: ball ${Math.min(TUNING.targets.balls, s.shots.length + 1)} of ${TUNING.targets.balls}${cg ? ` · the ${calledText(cg)}` : ''}` : isPutts() && s ? `Hole ${state.hole + 1} of ${PT.holes} · ${s.name} is away` : isCourse() && s?.ball ? `Hole ${state.hole + 1} of ${HOLES.length} · ${hole().name} · par ${hole().par} · ${s.name} is away, ${Math.round(yardsToPin(s.ball, s.cup))} yd out` : ''
+  party.public.ballsLeft = isMini() && s?.ball ? `Hole ${state.hole + 1} of ${MINI.length} · ${miniHole().name} · par ${miniHole().par} · ${s.name} is away` : isTargets() && s ? `${s.name}: ball ${Math.min(TUNING.targets.balls, s.shots.length + 1)} of ${TUNING.targets.balls}${cg ? ` · the ${calledText(cg)}` : ''}` : isPutts() && s ? `Hole ${state.hole + 1} of ${PT.holes} · ${s.name} is away` : isCourse() && s?.ball ? `Hole ${state.hole + 1} of ${HOLES.length} · ${hole().name} · par ${hole().par} · ${s.name} is away, ${Math.round(yardsToPin(s.ball, s.cup))} yd out` : ''
   // Every phone gets its own view, seated or not (a phone that joins mid-game sees it at once).
   for (const p of party.players) {
     if (p.kind !== 'phone') continue
@@ -1366,7 +1472,7 @@ const total = (s) => s.shots.reduce((a, x) => a + (x.points ?? 0), 0)
 const putts = (s) => s.card.reduce((a, x) => a + (x ?? 0), 0)
 function scoreText(s) {
   if (isPutts()) return `${putts(s) + (s.done ? 0 : s.strokes)}`
-  if (isCourse()) return s.done ? `${roundTotal(s)} ✓` : `${roundTotal(s)}`
+  if (isCourse() || isMini()) return s.done ? `${roundTotal(s)} ✓` : `${roundTotal(s)}`
   if (state.mode === 'putting') return s.shots.length ? `${s.shots.filter((x) => x.holed).length}/${s.shots.length}` : '–'
   if (isTargets()) return `${total(s)}`
   return s.shots.length ? `${Math.max(...s.shots.map((x) => x.total))} yd` : '–'
@@ -1394,7 +1500,9 @@ function draw(dt) {
   // On the green, the ball waits at the seat's spot; a putt rolls from where it was struck.
   if (P && sh?.putt) Object.assign(P, { from: sh.from, cup: sh.cup, dir: (sh.dir * Math.PI) / 180 })
   if (P && puttHelp(s) && s?.plan && !sh && (state.phase === 'aim' || state.phase === 'meter')) P.path = guide(s)
-  if (P) P.balls = state.seats.filter((o) => o !== s && (isPutts() || isCourse()) && o.ball && !o.done && connected(o) && greenReach(o.ball.x, o.ball.z, P.green) < 1.4).map((o) => ({ ...o.ball, color: o.color }))
+  // Mini golf: the aim line stops at the first wall it meets.
+  if (P && isMini()) P.reach = toWall(miniHole(), P.from, (P.dir * 180) / Math.PI)
+  if (P) P.balls = state.seats.filter((o) => o !== s && (isPutts() || isCourse() || isMini()) && o.ball && !o.done && connected(o) && greenReach(o.ball.x, o.ball.z, P.green) < 1.4).map((o) => ({ ...o.ball, color: o.color }))
   // The course: a full shot is played from where the ball lies (teed up on the tee).
   const course = inGame && isCourse() && s?.ball && !P
   const teed = course && s.strokes === 0
@@ -1406,7 +1514,8 @@ function draw(dt) {
     aim: course ? lineFrom(spot, s) + s.aim : (s?.aim ?? 0),
     tee: course ? { x: spot.x, z: spot.z, dir: (lineFrom(spot, s) * Math.PI) / 180 } : null,
     flag: inGame && isCourse() ? { cup: hole().cup, green: hole().green } : null,
-    ball: sh?.pos ?? ballAtRest,
+    // (Inside a mini golf tunnel the ball is out of sight.)
+    ball: sh?.pos?.hidden ? { ...sh.pos, y: -20 } : (sh?.pos ?? ballAtRest),
     trail: sh ? pts.slice(0, sh.trailN ?? 0).concat(sh.pos ? [{ ...sh.pos }] : []) : [],
     trailColor: s?.color,
     golfer: inGame && s ? s.look : null,
@@ -1421,7 +1530,8 @@ function draw(dt) {
     hand: s?.hand ?? settings.data.hand,
     lit: state.lit,
     called: inGame && isTargets() && (state.phase === 'aim' || state.phase === 'meter' || state.phase === 'flight') ? calledFor(s) : -1,
-    targets: !(inGame && isCourse()),
+    targets: !(inGame && (isCourse() || isMini())),
+    miniClock: state.miniClock,
     dt,
     reducedShake: settings.data.reducedShake
   })
@@ -1571,7 +1681,7 @@ function railTiles(menu, rs, wardrobe = false) {
     ctx.roundRect(r.x, r.y, r.w, r.h, 20)
     ctx.fill()
     ctx.restore()
-    railIcon(menu === coursePickMenu && it.id !== 'back' ? 'course' : it.id, r.x + 14, r.y + r.h / 2 - 21, on) // a course's tile: the course flag
+    railIcon(menu === coursePickMenu && it.id !== 'back' ? 'course' : it.id === 'mini' ? 'putting' : it.id, r.x + 14, r.y + r.h / 2 - 21, on) // a course's tile: the course flag
     const ink = on ? '#0b1a36' : INK
     const room = r.w - 70 - 16
     if (it.type) {
@@ -1610,7 +1720,8 @@ const MODE_TEXT = {
   targets: 'Ten balls each. Every ball, we call a green: land on it for double points. Further greens are worth more.',
   putting: 'A fresh putt every turn, short, middling and long. The help reads the break.',
   putts: 'Nine holes, fewest putts wins. Whoever is farthest from the cup putts next.',
-  course: 'Real golf, hole by hole: everyone tees off, then whoever is farthest from the pin plays next. Fewest strokes wins. Pick the course next.'
+  course: 'Real golf, hole by hole: everyone tees off, then whoever is farthest from the pin plays next. Fewest strokes wins. Pick the course next.',
+  mini: `${MINI.length} toy holes to try every piece: bank it off the walls, up the ramp and over the pond, through the tunnel, past the gate and the windmill. Up to ${TUNING.mini.strokes} strokes a hole; farthest from the cup putts next.`
 }
 
 function drawTitle() {
@@ -2443,6 +2554,7 @@ function holeBadge(s) {
   let title
   let sub
   if (isCourse()) [num, title, sub] = [String(state.hole + 1), `Par ${hole().par}`, s.done ? 'Holed' : `Stroke ${s.strokes + 1}`]
+  else if (isMini()) [num, title, sub] = [String(state.hole + 1), `${miniHole().name} · par ${miniHole().par}`, s.done ? 'Holed' : `Stroke ${s.strokes + 1}`]
   else if (isPutts()) [num, title, sub] = [String(state.hole + 1), `Hole ${state.hole + 1} of ${PT.holes}`, s.done ? 'Holed' : `Putt ${s.strokes + 1}`]
   else if (isTargets()) {
     // The ball being played counts from the address until it's scored (finishShot records it).
@@ -3263,7 +3375,14 @@ function drawResults() {
   let title
   let rows
   const seat = (r) => state.seats.find((x) => x.id === r.id)
-  if (isCourse()) {
+  if (isMini()) {
+    kicker = `Round over · ${MINI.length} holes · par ${MINI_PAR}`
+    title = 'Mini golf'
+    rows = courseStandings(state.seats).map((r) => {
+      const s = seat(r)
+      return { s, total: r.total, detail: toPar(r.total, MINI_PAR), good: r.total <= MINI_PAR }
+    })
+  } else if (isCourse()) {
     kicker = `Round over · ${HOLES.length} holes · par ${COURSE.par}`
     title = `${COURSE.name} course`
     rows = courseStandings(state.seats).map((r) => {

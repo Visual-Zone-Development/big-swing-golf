@@ -87,7 +87,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
   // ---- the resort and the golfers ---------------------------------------------------------------
   scenery = createScenery(scene)
   // The resort's props (beach huts, rocks) load in the background.
-  addProps(scene, props).catch((e) => console.warn('resort props not loaded', e))
+  addProps(scene, props, scenery).catch((e) => console.warn('resort props not loaded', e))
   if (software) goLight()
   // The sculpted beans (shared bean kit) load in the background; until then (or if they can't
   // load) the hand-built beans stand in. Once loaded, every golfer is rebuilt on them. Light mode
@@ -526,6 +526,14 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
       if (Math.abs(k - sharp) < 0.01) return
       sharp = k
       applyRatio()
+    },
+    /** Play another course (useCourse(def) first): its scenery is built the first time, then shown. */
+    setCourse(def) {
+      scenery?.setCourse(def)
+    },
+    /** The courses whose scenery has been built (only what's been played). */
+    builtCourses() {
+      return scenery?.builtCourses() ?? []
     },
     /** The Graphics setting: 'high' (full detail) | 'low' (light mode). */
     setGraphics(g) {

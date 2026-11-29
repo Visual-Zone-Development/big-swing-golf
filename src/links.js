@@ -1,8 +1,9 @@
-// The course's own ground, south of the driving range: a stretch of coast with a headland and a
-// bay, hills inland, and valleys mown through them for the holes. Plain numbers (no drawing), shared
-// by the ball's physics and the scenery through terrain.js. Game space: x right of the range's tee,
-// z downrange, metres; the course lies at z below about −80.
-import { APRON, distToLine, ellipseReach, FAIRWAY_HALF, HOLES } from './course.js'
+// The course's own ground, south of the driving range, from the course being played (its `land`:
+// on Seaside a stretch of coast with a headland and a bay, hills inland), with valleys mown through
+// it for the holes. Plain numbers (no drawing), shared by the ball's physics and the scenery through
+// terrain.js. Game space: x right of the range's tee, z downrange, metres; the course lies at z
+// below about −80.
+import { APRON, DEF, distToLine, ellipseReach, FAIRWAY_HALF, HOLES, LAND } from './course.js'
 import { greenReach } from './green.js'
 
 /** Where the range's ground gives way to the course's: all range above FROM, all course below TO. */
@@ -13,20 +14,19 @@ const smooth = (a, b, v) => {
   return t * t * (3 - 2 * t)
 }
 
-/**
- * The shore, north to south: the land is to its west. It runs down from the range's own shore,
- * cuts in for the bay, out round the headland (the lighthouse is on its tip), and back along the
- * cliff the first hole follows.
- */
-export const COAST = [
-  [83, -40], [80, -107], [70, -139], [60, -161], [60, -184], [83, -203], [115, -207], [151, -200], [193, -203], [220, -221], [220, -252], [180, -273],
-  [118, -293], [37, -330], [-36, -388], [-91, -500], [-150, -640], [-150, -1200]
-]
-/** The sea as a closed shape: the shore, closed far out to the east. */
-const SEA = [...COAST, [1500, -1200], [1500, -40]]
+/** The sea as a closed shape: the course's shore, closed far out to the east (cached per course). */
+let seaFor = null
+let SEA = []
+const sea = () => {
+  if (seaFor !== LAND) [seaFor, SEA] = [LAND, LAND.coast?.length ? [...LAND.coast, [1500, -1200], [1500, -40]] : []]
+  return SEA
+}
 
-/** Signed distance (m) to the shore: positive on land, negative out at sea. */
+/** Signed distance (m) to the shore: positive on land, negative out at sea (no coast: all land). */
 export function shoreDistance(x, z) {
+  const COAST = LAND.coast ?? []
+  const SEA = sea()
+  if (!COAST.length) return Infinity
   let d = Infinity
   for (let i = 0; i + 1 < COAST.length; i++) {
     const [ax, az] = COAST[i]
@@ -45,26 +45,21 @@ export function shoreDistance(x, z) {
   return wet ? -d : d
 }
 
-/** The hills: soft mounds { x, z, rx, rz, h }. The holes' valleys are cut through them. */
-export const HILLS = [
-  { x: -170, z: -150, rx: 100, rz: 72, h: 20 }, // the big one, north-west: the third hole runs under it
-  { x: -52, z: -222, rx: 44, rz: 56, h: 12 }, // inside the third hole's bend
-  { x: -190, z: -268, rx: 44, rz: 62, h: 15 }, // west of the pond
-  { x: -84, z: -92, rx: 66, rz: 30, h: 9 }, // between the course and the range
-  { x: 60, z: -250, rx: 46, rz: 26, h: 5 }, // a low rise inside the first hole's bend
-  { x: -200, z: -420, rx: 60, rz: 60, h: 14 } // behind the clubhouse
-]
-
 /** Gentle rolls everywhere off the mown ground: 0 to about 1.8 m. */
 const rolls = (x, z) => 0.9 + 0.6 * Math.sin(x * 0.045 + z * 0.03) + 0.3 * Math.sin(z * 0.07 - x * 0.02 + 1)
 /** The far hills that close the view, inland to the west and beyond the clubhouse to the south. */
 const farHills = (x, z) => 14 + 6 * Math.sin(x * 0.021 + z * 0.013) + 4 * Math.sin(z * 0.029 - x * 0.017 + 1.3)
 
 /**
- * How wide the beach is (m in from the shore): a narrow strip everywhere, opening out to a proper
- * beach at the head of the bay, in front of the second green.
+ * How wide the beach is (m in from the shore): a narrow strip everywhere, opening out where the
+ * course's land says (on Seaside, a proper beach at the head of the bay, before the second green).
  */
-export const beachWidth = (x, z) => 7 + 24 * Math.exp(-((x - 58) ** 2 + (z + 168) ** 2) / (2 * 20 * 20))
+export function beachWidth(x, z) {
+  const b = LAND.beach
+  if (!b) return 7
+  const bay = b.bay ? b.bay.w * Math.exp(-((x - b.bay.x) ** 2 + (z - b.bay.z) ** 2) / (2 * b.bay.r * b.bay.r)) : 0
+  return b.width + bay
+}
 
 /**
  * How far (m) a point is from anything that has to lie flat: a fairway, a green and its apron, a
@@ -76,7 +71,7 @@ export function mownDistance(x, z) {
     if (h.fairway.length) d = Math.min(d, distToLine(x, z, h.fairway) - FAIRWAY_HALF)
     d = Math.min(d, (greenReach(x, z, h.green) - APRON) * Math.min(h.green.rx, h.green.rz))
     d = Math.min(d, Math.hypot(x - h.tee.x, z - h.tee.z) - 6)
-    for (const e of [...h.sand, ...h.water]) d = Math.min(d, (ellipseReach(x, z, e) - 1) * Math.min(e.rx, e.rz) - 2)
+    for (const e of [...h.sand, ...h.water, ...(h.patches ?? [])]) d = Math.min(d, (ellipseReach(x, z, e) - 1) * Math.min(e.rx, e.rz) - 2)
   }
   return Math.max(0, d)
 }
@@ -89,12 +84,13 @@ export function linksHeight(x, z) {
   const shore = shoreDistance(x, z)
   if (shore <= 0) return -0.6 - smooth(0, 5, -shore) * 0.9 - smooth(4, 60, -shore) * 3.4
   const open = smooth(2, 34, mownDistance(x, z)) // 0 on the mown ground, 1 well away from it
-  let h = rolls(x, z) * 0.7
-  for (const m of HILLS) {
+  let h = rolls(x, z) * (LAND.rolls ?? 0.7)
+  for (const m of LAND.hills ?? []) {
     const e = Math.hypot((x - m.x) / m.rx, (z - m.z) / m.rz)
     if (e < 1) h += m.h * (1 - smooth(0.15, 1, e))
   }
-  h += (smooth(-230, -330, x) + smooth(-470, -570, z)) * farHills(x, z)
+  const far = LAND.farHills
+  if (far) h += (smooth(far.west, far.west - 100, x) + smooth(far.south, far.south - 100, z)) * farHills(x, z)
   // Level by the shore, then the beach dips to the water's edge (never under anything mown).
   return h * open * smooth(6, 40, shore) - 0.6 * (1 - smooth(0, beachWidth(x, z), shore)) * smooth(0, 5, mownDistance(x, z))
 }
@@ -110,13 +106,16 @@ export function pondDip(x, z) {
 
 /**
  * How the ball lies on the course's ground (greens aside, which terrain.js checks first):
- * 'water' | 'bunker' | 'fairway' | 'sand' (the beach along the shore) | 'hill' | 'rough'.
+ * 'water' | 'bunker' | a course's own lie (a patch's) | 'fairway' | 'sand' (the beach along the
+ * shore) | 'hill' | 'rough'.
  */
 export function linksLie(x, z) {
   const shore = shoreDistance(x, z)
   if (shore < -1.5) return 'water'
   for (const h of HOLES) for (const e of h.water) if (ellipseReach(x, z, e) < 1) return 'water'
   for (const h of HOLES) for (const e of h.sand) if (ellipseReach(x, z, e) < 1) return 'bunker'
+  // The course's own lies (ice, lava…): patches named in its holes.
+  for (const h of HOLES) for (const e of h.patches ?? []) if (ellipseReach(x, z, e) < 1) return e.lie
   for (const h of HOLES) {
     if (h.fairway.length && distToLine(x, z, h.fairway) < FAIRWAY_HALF) return 'fairway'
     if (greenReach(x, z, h.green) < APRON) return 'fairway'
@@ -124,3 +123,30 @@ export function linksLie(x, z) {
   if (shore < beachWidth(x, z)) return 'sand'
   return linksHeight(x, z) > 3 ? 'hill' : 'rough'
 }
+
+/**
+ * How the ball behaves on a lie, for the flight (bounce and roll), the next shot (carry) and the
+ * rules (penalty). The built-in lies keep their numbers in TUNING.ball; a course adds its own in
+ * `lies` (courses/index.js), any field left out acting like the fairway:
+ *   land: × the club's landing pace kept · bounce: × the hop (null: the fairway's) ·
+ *   roll: extra rolling drag (m/s²) · rollScale: × the club's own rolling drag ·
+ *   carry: × the next full shot's carry · penalty: a stroke, played again from where it was hit
+ *   name: what the TV says when a ball stops there · color: on the hole map and the ground
+ */
+export function lieRule(lie, B, club) {
+  const own = DEF_LIES()[lie]
+  if (own) return { name: own.name, rough: false, sand: false, land: club.land * (own.land ?? 1), bounce: own.bounce ?? B.bounce, drag: club.roll * (own.rollScale ?? 1) + (own.roll ?? 0), carry: own.carry ?? 1, penalty: Boolean(own.penalty), color: own.color }
+  const sand = lie === 'sand' || lie === 'bunker'
+  const rough = lie !== 'fairway' && lie !== 'green' && lie !== 'fringe'
+  return {
+    rough,
+    sand,
+    land: sand ? B.sandKeep : club.land * (rough ? 0.8 : 1),
+    bounce: sand ? 0 : rough ? B.roughBounce : B.bounce,
+    drag: club.roll + (sand ? B.sandRoll : rough ? B.roughRoll : 0),
+    carry: sand ? B.sandCarry : 1,
+    penalty: lie === 'water'
+  }
+}
+/** The course's own lies ({} for none). */
+const DEF_LIES = () => DEF.lies ?? {}

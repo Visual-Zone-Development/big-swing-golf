@@ -31,7 +31,9 @@ import { createView } from './view3d.js'
 import { createSfx } from './sfx.js'
 import { readPhoneSwing, settle, strike, strokePower } from './shot.js'
 import { fairwayHalf, groundHeight, lieAt } from './terrain.js'
-import { clubFor, COURSE, courseStandings, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, scoreName, toPar, yardsToPin } from './course.js'
+import { clubFor, COURSE, courseStandings, DEF, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, scoreName, toPar, useCourse, yardsToPin } from './course.js'
+import { courseById, pickable } from './courses/index.js'
+import { lieRule } from './links.js'
 import { greenReach } from './green.js'
 import { calledOrder, scoreLanding, standings } from './targets.js'
 import { LEVEL_OPTIONS, levelId, LEVELS, levelOf } from './levels.js'
@@ -113,6 +115,10 @@ save.data.outfits ??= {} // player name → { hat, top, acc }
 save.data.hands ??= {} // player name → 'R' | 'L', picked on the phone
 save.data.levels ??= {} // player name → 'easy' | 'normal' | 'pro' (levels.js)
 save.data.courseBest ??= {} // (until 0.10: fewest strokes on the one test hole)
+// Fewest strokes over a round, per course (0.18.0): course id → player name → strokes. Seaside's
+// carry over from roundBest, its bests from before there was more than one course.
+save.data.courseBests ??= {}
+save.data.courseBests.seaside ??= { ...(save.data.roundBest ?? {}) }
 save.data.roundBest ??= {} // player name → fewest strokes over the course's round
 
 const party = createParty({ input, minPlayers: 1, maxPlayers: 4 })
@@ -144,7 +150,7 @@ const state = {
   tipsGame: false, // this Line-up shows the safety tips (someone hasn't read them yet this party)
   lineupTime: 0
 }
-window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout } }
+window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get coursePickMenu() { return coursePickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout } }
 const debug = new URLSearchParams(location.search).has('debug')
 
 const MODES = [
@@ -152,7 +158,14 @@ const MODES = [
   { value: 'targets', label: 'Target challenge', title: 'Target challenge · 10 balls' },
   { value: 'putting', label: 'Putting practice', title: 'Putting green: practice' },
   { value: 'putts', label: 'Putting challenge', title: 'Putting challenge · 9 holes' },
-  { value: 'course', label: 'The course', title: `Course: ${HOLES.length} holes · par ${COURSE.par}` }
+  {
+    value: 'course',
+    label: 'The course',
+    // The course being played (it changes with the course picker).
+    get title() {
+      return `${COURSE.name}: ${HOLES.length} holes · par ${COURSE.par}`
+    }
+  }
 ]
 const HANDS = [
   { value: 'R', label: 'Right-handed' },
@@ -194,7 +207,7 @@ const MODE_SHORT = {
   targets: 'Ten balls, each at the green we call',
   putting: 'A fresh putt every turn',
   putts: 'Nine holes on the green, fewest putts',
-  course: `${HOLES.length} holes by the sea, par ${COURSE.par}`
+  course: 'Real holes and par: then pick a course'
 }
 const MODE_ICON = { practice: '🏌️', targets: '🎯', putting: '⛳', putts: '🏆', course: '🌊' }
 /**
@@ -204,6 +217,18 @@ const MODE_ICON = { practice: '🏌️', targets: '🎯', putting: '⛳', putts:
  */
 const pickMenu = createMenu(
   [...MODES.map((m) => ({ id: m.value, label: m.label, sub: MODE_SHORT[m.value], icon: MODE_ICON[m.value] })), { id: 'back', label: 'Back' }],
+  { y: 250, width: 330, height: 70, gap: 12, accent: GOLD }
+)
+/**
+ * "Which course?": after The course is picked. A tile per course on the rail (its picture and line
+ * on the card beside it), and on every phone a big card each with its icon and holes. Built from
+ * courses/index.js, so a new course appears here by being written.
+ */
+const coursePickMenu = createMenu(
+  [
+    ...pickable().map((c) => ({ id: c.id, label: c.name, sub: `${c.holes.length} holes · par ${c.holes.reduce((a, h) => a + h.par, 0)}`, icon: c.icon })),
+    { id: 'back', label: 'Back' }
+  ],
   { y: 250, width: 330, height: 70, gap: 12, accent: GOLD }
 )
 /** The level of whoever is up (labelled with their name when the menu opens): any seat can change it mid-game. */
@@ -271,6 +296,7 @@ function layout() {
   titleMenu.place({ x: RAIL.w / 2, y: 244 + DY + titleLift })
   wardrobeMenu.place({ x: RAIL.w / 2, y: 244 + DY })
   pickMenu.place({ x: RAIL.w / 2, y: 236 + DY })
+  coursePickMenu.place({ x: RAIL.w / 2, y: 236 + DY })
   pauseMenu.place({ x: RAIL.w / 2, y: 206 + DY + pauseLift })
   overMenu.place({ x: W / 2, y: 560 + DY })
   settingsScreen.place({ x: W / 2, y: 190 + DY })
@@ -374,8 +400,11 @@ const lineFrom = (spot, s) => bearing(spot, targetFrom(spot, s))
 /** What a shot from this spot is played toward: the pin, or from the tee of a hole that bends, its landing spot. */
 const targetFrom = (spot, s) => (isCourse() && hole().via && Math.hypot(spot.x - hole().tee.x, spot.z - hole().tee.z) < 1 ? hole().via : s.cup)
 /** In sand (a bunker or a beach): every club but the sand wedge loses a third of its distance. */
-const inSand = (s) => isCourse() && Boolean(s?.ball) && ['sand', 'bunker'].includes(lieAt(s.ball.x, s.ball.z))
-const sandCarry = (s, club) => (inSand(s) && club.id !== 'sw' ? TUNING.ball.sandCarry : 1)
+/** How the ball lies for the next full shot (links.js lieRule: its carry, whether it's a penalty). */
+const lieOf = (s) => lieRule(lieAt(s.ball.x, s.ball.z), TUNING.ball, CLUBS[0])
+/** A lie that cuts the next shot's carry (sand on Seaside; a course's own, like deep snow). */
+const inSand = (s) => isCourse() && Boolean(s?.ball) && lieOf(s).carry < 1
+const sandCarry = (s, club) => (inSand(s) && club.id !== 'sw' ? lieOf(s).carry : 1)
 /** The course: a seat on the tee of the hole being played, nothing played. */
 function toTee(s) {
   s.ball = { ...hole().tee }
@@ -533,7 +562,7 @@ function startTurn() {
     // From sand the clubs go two-thirds as far, so it takes more club (or the wedge, if it reaches).
     const yd = yardsToPin(s.ball, targetFrom(s.ball, s))
     const wedge = CLUBS.findIndex((c) => c.id === 'sw')
-    s.club = inSand(s) ? (CLUBS[wedge].carry >= yd - 5 ? wedge : clubFor(yd / TUNING.ball.sandCarry, CLUBS)) : clubFor(yd, CLUBS)
+    s.club = inSand(s) ? (CLUBS[wedge].carry >= yd - 5 ? wedge : clubFor(yd / lieOf(s).carry, CLUBS)) : clubFor(yd, CLUBS)
   }
   snapCamera(s)
   publish()
@@ -645,8 +674,9 @@ function gameOver() {
   if (isCourse()) {
     for (const s of state.seats) {
       if (s.late || s.card.filter((x) => x).length < HOLES.length) continue // only a full round counts
-      if (roundTotal(s) < (save.data.roundBest[s.name] ?? Infinity)) {
-        save.data.roundBest[s.name] = roundTotal(s)
+      const bests = (save.data.courseBests[COURSE.id] ??= {})
+      if (roundTotal(s) < (bests[s.name] ?? Infinity)) {
+        bests[s.name] = roundTotal(s)
         s.newBest = true
       }
     }
@@ -1023,7 +1053,7 @@ function finishCourseShot() {
   const f = r.flight
   s.strokes++
   let banner
-  if (f.water || lieAt(f.rest.x, f.rest.z) === 'water') {
+  if (f.water || lieRule(lieAt(f.rest.x, f.rest.z), TUNING.ball, CLUBS[0]).penalty) {
     s.strokes++
     banner = { text: 'Splash!', sub: '+1 stroke · play it again from there', color: '#7fd6ff' }
     view.react(s.look, 'sad')
@@ -1043,7 +1073,7 @@ function finishCourseShot() {
     const found = lieAt(s.ball.x, s.ball.z)
     const lie = (found === 'green' || found === 'fringe') && !onGreen(s) ? 'wrong' : found
     const yd = Math.round(yardsToPin(s.ball, s.cup))
-    banner = { text: LIES[lie] ?? r.shape, sub: lie === 'green' ? `${Math.round(yardsToPin(s.ball, s.cup) * 3)} ft to the pin` : `${yd} yd to the pin`, color: lie === 'green' ? LIME : INK }
+    banner = { text: LIES[lie] ?? DEF.lies?.[lie]?.name ?? r.shape, sub: lie === 'green' ? `${Math.round(yardsToPin(s.ball, s.cup) * 3)} ft to the pin` : `${yd} yd to the pin`, color: lie === 'green' ? LIME : INK }
     cheer(s, lie === 'green' ? 'cheer' : lie === 'fairway' || lie === 'fringe' ? 'happy' : 'wince')
   }
   if (!s.done && s.strokes >= MAX_STROKES) {
@@ -1104,6 +1134,24 @@ function openPick(from) {
   state.screen = 'pick'
   sfx.blip()
   publish()
+}
+/** The course was picked: which course? (the last one played highlighted) */
+function openCoursePick() {
+  coursePickMenu.select(settings.data.course ?? DEF.id)
+  state.screen = 'coursePick'
+  sfx.blip()
+  publish()
+}
+/** Play this course: the rules, ground and scenery switch to it (built the first time), then the game starts. */
+function playCourse(id) {
+  const def = courseById(id)
+  if (def !== DEF) {
+    useCourse(def)
+    view.setCourse(def)
+    holeMaps.clear()
+  }
+  settings.data.course = def.id
+  playMode('course')
 }
 /** A game was picked: remember it and start it (the same party, or this screen alone). */
 function playMode(mode) {
@@ -1166,7 +1214,17 @@ function update(dt) {
       if (choice === 'back') {
         state.screen = { lobby: 'lobby', solo: 'title', paused: 'paused', gameover: 'gameover' }[state.pickFrom] ?? 'title'
         publish()
-      } else if (choice) playMode(choice)
+      } else if (choice === 'course') openCoursePick()
+      else if (choice) playMode(choice)
+      break
+    }
+    case 'coursePick': {
+      const choice = coursePickMenu.update(phoneMenus.input(coursePickMenu), dt)
+      if (choice === 'back') {
+        state.screen = 'pick'
+        sfx.blip(true)
+        publish()
+      } else if (choice) playCourse(choice)
       break
     }
     case 'gameover': {
@@ -1274,6 +1332,7 @@ function publish() {
   else if (state.screen === 'settings' && state.from === 'paused') phoneMenus.publish(settingsScreen.menu, 'Settings')
   else if (state.screen === 'gameover') phoneMenus.publish(overMenu, isCourse() ? 'Round over' : 'Challenge over')
   else if (state.screen === 'pick') phoneMenus.publish(pickMenu, 'What are we playing?')
+  else if (state.screen === 'coursePick') phoneMenus.publish(coursePickMenu, 'Which course?')
   else phoneMenus.publish(null)
   // Target challenge: the green called for this ball, for every phone.
   const cg = calledGreen(s)
@@ -1328,7 +1387,7 @@ function draw(dt) {
   const sh = state.shot
   const lineup = inGame && state.phase === 'lineup' && state.screen !== 'gameover'
   const P = inGame && isPutting() ? puttOf(s) : null
-  let mode = state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'lobby' || (state.screen === 'settings' && state.from === 'title') ? 'title' : 'overview'
+  let mode = state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick' || state.screen === 'lobby' || (state.screen === 'settings' && state.from === 'title') ? 'title' : 'overview'
   if (inGame && s && P) mode = state.phase === 'flight' ? 'roll' : state.phase === 'result' ? 'rolled' : 'putt'
   else if (inGame && s) mode = state.phase === 'flight' ? 'flight' : state.phase === 'result' ? 'landed' : 'address'
   const pts = sh ? (sh.putt ? sh.roll.points : sh.result.flight.points) : []
@@ -1375,7 +1434,7 @@ function draw(dt) {
   const soft = state.screen === 'paused' ? 'blur(4px) brightness(0.62) saturate(0.85)' : ''
   if (glCanvas.style.filter !== soft) glCanvas.style.filter = soft
 
-  if (state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick') drawTitle()
+  if (state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick') drawTitle()
   else if (state.screen === 'settings') {
     drawSettings()
   } else if (state.screen === 'lobby') {
@@ -1512,7 +1571,7 @@ function railTiles(menu, rs, wardrobe = false) {
     ctx.roundRect(r.x, r.y, r.w, r.h, 20)
     ctx.fill()
     ctx.restore()
-    railIcon(it.id, r.x + 14, r.y + r.h / 2 - 21, on)
+    railIcon(menu === coursePickMenu && it.id !== 'back' ? 'course' : it.id, r.x + 14, r.y + r.h / 2 - 21, on) // a course's tile: the course flag
     const ink = on ? '#0b1a36' : INK
     const room = r.w - 70 - 16
     if (it.type) {
@@ -1551,13 +1610,14 @@ const MODE_TEXT = {
   targets: 'Ten balls each. Every ball, we call a green: land on it for double points. Further greens are worth more.',
   putting: 'A fresh putt every turn, short, middling and long. The help reads the break.',
   putts: 'Nine holes, fewest putts wins. Whoever is farthest from the cup putts next.',
-  course: `${HOLES.length} holes by the sea, par ${COURSE.par}: ${HOLES.map((h) => h.name).join(', ')}. Everyone tees off, then whoever is farthest from the pin plays next. Fewest strokes wins.`
+  course: 'Real golf, hole by hole: everyone tees off, then whoever is farthest from the pin plays next. Fewest strokes wins. Pick the course next.'
 }
 
 function drawTitle() {
   const wardrobe = state.screen === 'wardrobe'
-  const picking = state.screen === 'pick'
-  const menu = wardrobe ? wardrobeMenu : picking ? pickMenu : titleMenu
+  const courses = state.screen === 'coursePick'
+  const picking = state.screen === 'pick' || courses
+  const menu = wardrobe ? wardrobeMenu : courses ? coursePickMenu : picking ? pickMenu : titleMenu
   // The rail.
   ctx.save()
   ctx.fillStyle = 'rgba(11,26,54,0.95)'
@@ -1567,7 +1627,10 @@ function drawTitle() {
   ctx.restore()
   // The rail is a fixed width: its text grows with the text size a little, then fits.
   const rs = Math.min(ts(), 1.2)
-  if (picking) {
+  if (courses) {
+    text('Which', 34, 96 + DY, lilita(54), GOLD, 'left')
+    text('course?', 34, 156 + DY, lilita(54), LIME, 'left')
+  } else if (picking) {
     // The same question the phones ask.
     text('What are we', 34, 96 + DY, lilita(54), GOLD, 'left')
     text('playing?', 34, 156 + DY, lilita(54), LIME, 'left')
@@ -1581,6 +1644,7 @@ function drawTitle() {
   if (wardrobe) return
   const sel = menu.selected?.id
   if (picking && sel === 'back') return
+  if (courses) return courseCard(courseById(sel))
   const card = picking ? { title: MODES.find((m) => m.value === sel)?.title, text: MODE_TEXT[sel] } : (TITLE_CARD[sel] ?? TITLE_CARD.party)
   const x = RAIL.w + 46
   const w = W - x - 48
@@ -1623,6 +1687,143 @@ function drawTitle() {
       wrap(str, cx + 2 * r + 12, by, col - 56, stepFont, '#0b1a36', plain, lh)
     })
   } else wrap(words, x + 30, by, w - 60, textFont, '#28354f', plain, lh)
+}
+
+/**
+ * The course picker's card: the course's name, holes and par, its line, the best round on it, and
+ * its picture: the routing drawn from its data (land and sea, hills, fairways, greens, traps, its
+ * own lies), so a new course brings its own picture.
+ */
+function courseCard(def) {
+  const x = RAIL.w + 46
+  const w = W - x - 48
+  const cs = ts()
+  const par = def.holes.reduce((a, h) => a + h.par, 0)
+  const title = def.name
+  const sub = `${def.holes.length} holes · par ${par}`
+  const bests = Object.entries(save.data.courseBests[def.id] ?? {}).sort((a, b) => a[1] - b[1])
+  const best = bests[0] ? `Best round: ${bests[0][1]} (${bests[0][0]})` : ''
+  const textFont = rubik(22 * cs, 600)
+  const lh = Math.round(22 * cs * 1.3)
+  const pic = Math.min(300, Math.round(w * 0.42))
+  const textW = w - 60 - pic - 24
+  const lines = wrapLines(def.blurb, textW, textFont)
+  const titleH = 40 * cs
+  const h = Math.max(pic + 40, Math.round(24 + titleH + 12 + 30 * cs + 14 + lines.length * lh + (best ? 40 : 0) + 22))
+  const y = H - 40 - h
+  ctx.save()
+  ctx.fillStyle = 'rgba(11,26,54,0.25)'
+  ctx.beginPath()
+  ctx.roundRect(x, y + 12, w, h, 30)
+  ctx.fill()
+  ctx.fillStyle = '#fff8ec'
+  ctx.beginPath()
+  ctx.roundRect(x, y, w, h, 30)
+  ctx.fill()
+  ctx.restore()
+  const ty = y + 24 + titleH / 2
+  plain(title, x + 30, ty, fitFont(lilita, 40 * cs, textW, title), NAVY, 'left')
+  plain(sub, x + 30, ty + titleH / 2 + 12 + 15 * cs, fitFont((px) => rubik(px, 700), 22 * cs, textW, sub), '#2a8f8a', 'left')
+  const by = ty + titleH / 2 + 12 + 30 * cs + 14 + lh / 2
+  lines.forEach((l, i) => plain(l, x + 30, by + i * lh, textFont, '#28354f', 'left'))
+  if (best) plain(best, x + 30, by + lines.length * lh + 14, fitFont((px) => rubik(px, 700), 19 * cs, textW, best), def.color ?? '#2a8f8a', 'left')
+  // The picture, on the right.
+  const px = x + w - 20 - pic
+  const py = y + (h - pic) / 2
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(px, py, pic, pic, 22)
+  ctx.clip()
+  ctx.drawImage(coursePicture(def), px, py, pic, pic)
+  ctx.restore()
+  hud.courseCard = { id: def.id, title, sub, best }
+}
+const coursePictures = new Map()
+/** A course's picture, painted once from its data: its holes framed on its land. */
+function coursePicture(def) {
+  if (coursePictures.has(def.id)) return coursePictures.get(def.id)
+  const N = 300
+  const c = document.createElement('canvas')
+  c.width = c.height = N
+  const g = c.getContext('2d')
+  // Frame every tee, green and fairway point, with room round them.
+  const pts = def.holes.flatMap((h) => [h.tee, h.green, ...h.fairway])
+  const minX = Math.min(...pts.map((p) => p.x)) - 40
+  const maxX = Math.max(...pts.map((p) => p.x)) + 40
+  const minZ = Math.min(...pts.map((p) => p.z)) - 40
+  const maxZ = Math.max(...pts.map((p) => p.z)) + 40
+  const k = N / Math.max(maxX - minX, maxZ - minZ)
+  const cx = (minX + maxX) / 2
+  const cz = (minZ + maxZ) / 2
+  // Downrange (+z) is up the picture, as from the range's tee.
+  const to = (p) => [N / 2 + (p.x - cx) * k, N / 2 - (p.z - cz) * k]
+  g.fillStyle = '#4a9c3f'
+  g.fillRect(0, 0, N, N)
+  const coast = def.land?.coast ?? []
+  if (coast.length) {
+    g.fillStyle = '#2f96d8'
+    g.beginPath()
+    coast.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...to({ x: p[0], z: p[1] })))
+    g.lineTo(...to({ x: 1500, z: -1200 }))
+    g.lineTo(...to({ x: 1500, z: -40 }))
+    g.closePath()
+    g.fill()
+  }
+  for (const m of def.land?.hills ?? []) {
+    g.fillStyle = 'rgba(40,110,50,0.55)'
+    g.beginPath()
+    g.ellipse(...to(m), m.rx * k, m.rz * k, 0, 0, Math.PI * 2)
+    g.fill()
+  }
+  const blob = (e, color) => {
+    g.fillStyle = color
+    g.beginPath()
+    g.ellipse(...to(e), e.rx * k, e.rz * k, -((e.rot ?? 0) * Math.PI) / 180, 0, Math.PI * 2)
+    g.fill()
+  }
+  g.lineCap = 'round'
+  g.lineJoin = 'round'
+  def.holes.forEach((h, i) => {
+    const line = h.fairway.length ? h.fairway : [h.tee, h.green]
+    g.strokeStyle = h.fairway.length ? '#7fd957' : 'rgba(255,255,255,0.5)'
+    g.lineWidth = h.fairway.length ? Math.max(5, 32 * k) : 2
+    if (!h.fairway.length) g.setLineDash([4, 5])
+    g.beginPath()
+    line.forEach((p, j) => g[j ? 'lineTo' : 'moveTo'](...to(p)))
+    g.stroke()
+    g.setLineDash([])
+    for (const e of h.sand) blob(e, '#f1dfa6')
+    for (const e of h.water) blob(e, '#2f96d8')
+    for (const e of h.patches ?? []) blob(e, def.lies?.[e.lie]?.color ?? '#ffffff')
+    blob({ ...h.green, rx: h.green.rx * 1.3, rz: h.green.rz * 1.3 }, '#bdf794')
+    // The tee, numbered.
+    const [tx, ty] = to(h.tee)
+    g.fillStyle = '#0b1a36'
+    g.beginPath()
+    g.arc(tx, ty, 11, 0, Math.PI * 2)
+    g.fill()
+    g.fillStyle = '#ffd23f'
+    g.font = '800 14px Rubik, system-ui, sans-serif'
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillText(String(i + 1), tx, ty + 1)
+    // The flag.
+    const [fx, fy] = to(h.cup)
+    g.strokeStyle = '#0b1a36'
+    g.lineWidth = 2
+    g.beginPath()
+    g.moveTo(fx, fy)
+    g.lineTo(fx, fy - 14)
+    g.stroke()
+    g.fillStyle = '#ff5c8a'
+    g.beginPath()
+    g.moveTo(fx, fy - 14)
+    g.lineTo(fx + 9, fy - 11)
+    g.lineTo(fx, fy - 8)
+    g.fill()
+  })
+  coursePictures.set(def.id, c)
+  return c
 }
 
 /** What each setting does, for the card beside the list. */
@@ -2977,7 +3178,8 @@ function holeMapImage(i) {
   for (let my = 0; my < h; my += cell) {
     for (let mx = 0; mx < w; mx += cell) {
       const p = v.from(mx + cell / 2, my + cell / 2)
-      g.fillStyle = tints[lieAt(p.x, p.z)] ?? tints.rough
+      const lie = lieAt(p.x, p.z)
+      g.fillStyle = tints[lie] ?? DEF.lies?.[lie]?.color ?? tints.rough
       g.fillRect(mx, my, cell, cell)
     }
   }

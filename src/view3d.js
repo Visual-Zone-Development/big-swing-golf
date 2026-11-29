@@ -245,7 +245,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
    * o.club: the club in the golfer's hands (a CLUBS id; the putter on the green);
    * o.golfer: the look ({ id, color, outfit }) at the tee; o.waiting: the looks waiting beside it;
    * o.face: the golfer's expression (characters.js FACES); o.swing: the golfer's
-   * pose (degrees: + back, - through); o.hand; o.lit: the green that was hit; o.land: where it landed; o.dt
+   * pose (degrees: + back, - through); o.hand; o.lit: the green that was hit; o.called: the green called for this ball (Target challenge); o.land: where it landed; o.dt
    */
   let lastMode = ''
   function draw(o) {
@@ -352,7 +352,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
         g.pose({ at: { x, y: groundHeight(x, z), z: -z, face: -1.2 - d }, dt: o.dt, face: def.face ?? 'idle', gaze: o.ball ? watch : null })
       } else g.pose({ at: { x: WAIT[i].x, z: WAIT[i].z, face: -1.2 }, dt: o.dt, face: def.face ?? 'idle', gaze: o.ball ? watch : null })
     })
-    scenery.update(o.dt, o.lit ?? -1, camera.position)
+    scenery.update(o.dt, o.lit ?? -1, camera.position, o.called ?? -1)
     // Ball
     const b = o.ball ?? { x: tee.x, y: teeY + 0.13, z: tee.z }
     toV(b, ball.position)
@@ -619,6 +619,16 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
       return this.project({ x: r.x, y: r.y + up, z: -r.z })
     },
     /** Screen position of the top of the flagstick (scaled up from afar), or null when there's no flag. */
+    /** Which target green's beacon is lit (the called green), or -1: for the tests. */
+    beaconOn() {
+      return scenery.greens.children.findIndex((g) => g.userData.beacon?.visible)
+    },
+    /** Screen position of the top of target green i's flag (the Target challenge's called green), or null. */
+    targetTop(i) {
+      const g = TUNING.targets.greens[i]
+      if (!g) return null
+      return this.project({ x: g.side * YD, y: 7.6, z: g.yards * YD })
+    },
     flagTop() {
       if (!cup.visible) return null
       return this.project({ x: cup.position.x, y: cup.position.y + 2.45 * stick.scale.y, z: -cup.position.z })

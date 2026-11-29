@@ -205,6 +205,20 @@ test('when it is someone else’s shot the phone shows who is up, not the club',
   await page.close()
 })
 
+test('in the Target challenge the phone says which green is called: on your shot, and while someone else is up', async () => {
+  const called = { yards: 135, mult: 2, color: '#ffd23f', text: 'Go for the 135 yd · ×2 green' }
+  const errors = await open({ mode: 'targets', called, ballsLeft: 'Bo: ball 3 of 10 · the 175 yd · ×2.5' })
+  await page.evaluate(() => window.controller.emit('update', window.controller))
+  assert.match(await page.locator('#hint').textContent(), /^Go for the 135 yd · ×2 green! /)
+  await page.evaluate(() => {
+    window.controller.mine.active = false
+    window.controller.emit('update', window.controller)
+  })
+  assert.equal(await page.locator('#hint').textContent(), 'Bo: ball 3 of 10 · the 175 yd · ×2.5')
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
 test('on the putting green the phone shows the putter and the read, and a putting stroke sends the putt', async () => {
   const errors = await open({ mode: 'putting', clubs: [{ short: 'PT', sub: 'putter' }], swing: TUNING.putting.reader })
   await page.evaluate(() => {

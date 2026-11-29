@@ -189,6 +189,102 @@ test('playing on this screen: the Line-up has no safety tips (nobody swings a ph
   await t.page.close()
 })
 
+/** The Line-up's blocks (header, tips, cards, the waiting line, the button) as drawn, and any text that didn't fit. */
+async function lineupBlocks(page) {
+  await frames(page)
+  return page.evaluate(() => {
+    const L = window.__game.lineup
+    const blocks = [['header', L.header], ['tips', L.tips], ...L.cards.map((c, i) => [`card ${i + 1}`, c]), ['waiting line', L.say], ['button', L.start]].filter(([, b]) => b)
+    return { L, blocks, overflow: window.__game.overflow, W: innerWidth, H: innerHeight }
+  })
+}
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+test('the Line-up never covers its own words: 1 to 4 players, tips in full or short, keys or a mouse, every text size', async () => {
+  for (const n of [1, 2, 3, 4]) {
+    const t = await tv()
+    const phones = [['p1', 'Ada'], ['p2', 'Bo'], ['p3', 'Cass'], ['p4', 'Dmitri']].slice(0, n)
+    await startParty(t, phones, { ready: false })
+    // Ada says she's ready (alone she'd start the game, so not then).
+    const readyOne = n > 1 ? 0 : -1
+    if (n > 1) {
+      t.say('p1', { ready: true })
+      await t.page.waitForFunction(() => window.__game.party.views.p1.ready === true)
+    }
+    for (const tips of [true, false]) {
+      await t.page.evaluate((tips) => (window.__game.state.tipsGame = tips), tips)
+      for (const device of ['keys', 'mouse']) {
+        if (device === 'mouse') await t.page.mouse.move(200, 300), await t.page.mouse.move(220 + n, 320)
+        else await key(t.page, 'ArrowDown')
+        for (const size of [1, 1.25, 1.5]) {
+          await t.page.evaluate((size) => (window.__game.settings.data.textScale = size), size)
+          const { L, blocks, overflow, W, H } = await lineupBlocks(t.page)
+          const where = `${n} players, tips ${tips ? 'in full' : 'short'}, ${device}, text ${size}`
+          assert.deepEqual(overflow, [], where)
+          assert.equal(L.tips.full, tips, where)
+          for (const [name, b] of blocks) assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= W && b.y + b.h <= H, `${name} on screen: ${where}`)
+          for (let i = 0; i < blocks.length; i++)
+            for (let j = i + 1; j < blocks.length; j++) assert.ok(!overlaps(blocks[i][1], blocks[j][1]), `${blocks[i][0]} overlaps ${blocks[j][0]}: ${where}`)
+          // Every card says the player's level and whether they're ready.
+          assert.deepEqual(L.cards.map((c) => [c.name, c.level, c.ready, c.status]), phones.map(([, name], i) => [name, 'normal', i === readyOne, i === readyOne ? '✓ Ready' : 'Picking on their phone']), where)
+          assert.equal(L.say.text, n === 1 ? 'Waiting for Ada: pick a level, then tap I’m ready on your phone' : n === 2 ? 'Waiting for Bo: pick a level, then tap I’m ready on your phone' : n === 3 ? 'Waiting for Bo and Cass: pick a level, then tap I’m ready on your phone' : 'Waiting for 3 players: pick a level, then tap I’m ready on your phone', where)
+          assert.equal(L.start.label, device === 'mouse' ? 'Start now' : 'Space Start now', where)
+        }
+      }
+    }
+    assert.deepEqual(t.errors, [])
+    await t.page.close()
+  }
+})
+
+test('the Line-up: the safety tips in full on a party’s first game, as three short reminders after, and the start button fills while they’re read', async () => {
+  const t = await tv()
+  await startParty(t, [['p1', 'Ada']], { ready: false })
+  let { L } = await lineupBlocks(t.page)
+  assert.equal(L.tips.full, true)
+  assert.ok(L.tips.h > 100, 'the full tips have room for a line each')
+  assert.equal(L.start.ready, false, 'too soon to start')
+  await t.page.waitForFunction(() => window.__game.state.lineupTime > window.__game.TUNING.safetyMin)
+  ;({ L } = await lineupBlocks(t.page))
+  assert.equal(L.start.ready, true)
+  t.say('p1', { ready: true })
+  await t.page.waitForFunction(() => window.__game.state.phase === 'aim')
+  // The next game in the same party: the tips as short reminders, and the button ready at once.
+  await key(t.page, 'Escape')
+  await t.page.waitForFunction(() => window.__game.state.screen === 'paused')
+  await t.page.evaluate(() => window.__game.pauseMenu.select('restart'))
+  await key(t.page, 'Enter')
+  await t.page.waitForFunction(() => window.__game.state.phase === 'lineup')
+  ;({ L } = await lineupBlocks(t.page))
+  assert.equal(L.tips.full, false)
+  assert.ok(L.tips.h < 70, 'short reminders take one slim row')
+  assert.equal(L.start.ready, true)
+  await t.page.close()
+})
+
+test('playing on this screen with a mouse, a click on the level pill’s › or ‹ changes your level, and the Line-up shows no tips', async () => {
+  const t = await tv()
+  await key(t.page, 'ArrowDown')
+  await key(t.page, 'Enter') // Play on this screen
+  await t.page.waitForFunction(() => window.__game.state.screen === 'pick')
+  await key(t.page, 'Enter')
+  await t.page.waitForFunction(() => window.__game.state.phase === 'lineup')
+  await t.page.mouse.move(100, 100)
+  await t.page.mouse.move(120, 130)
+  let { L } = await lineupBlocks(t.page)
+  assert.equal(L.tips, null)
+  assert.equal(L.cards[0].status, '‹ › to change')
+  const [less, more] = L.arrows
+  await t.page.mouse.click(more.x + more.w / 2, more.y + more.h / 2)
+  await t.page.waitForFunction(() => window.__game.state.seats[0].level === 'pro')
+  await t.page.mouse.click(less.x + less.w / 2, less.y + less.h / 2)
+  await t.page.waitForFunction(() => window.__game.state.seats[0].level === 'normal')
+  ;({ L } = await lineupBlocks(t.page))
+  await t.page.mouse.click(L.start.x + L.start.w / 2, L.start.y + L.start.h / 2)
+  await t.page.waitForFunction(() => window.__game.state.phase === 'aim')
+  await t.page.close()
+})
+
 test('a phone can work the whole pause menu, settings included, without touching the TV', async () => {
   const t = await tv()
   await startParty(t, [['p1', 'Ada'], ['p2', 'Bo']])
@@ -257,34 +353,61 @@ test('turns pass between phones, and a shot out of turn is ignored', async () =>
   await t.page.close()
 })
 
-test('the Target challenge gives each player ten balls, then ranks them', async () => {
+test('the Target challenge calls a green for every ball: the game picks the club and aims at it, the TV and phones show it, and landing on it scores double', async () => {
   const t = await tv()
   await chooseMode(t, 1)
-  await startParty(t, [['p1', 'Ada']])
+  // An old free-for-all best stays as it was: called targets keep their own bests.
+  await t.page.evaluate(() => (window.__game.save.data.targetsBest.Ada = 999))
+  await startParty(t, [['p1', 'Ada'], ['p2', 'Bo']])
   assert.equal(await t.state(() => window.__game.state.mode), 'targets')
-  // Aim at the 135-yard green with a 7 iron (135 / 155 = 87% power, an 87% backswing): bullseyes.
-  t.say('p1', { club: 3 })
-  await t.page.waitForFunction(() => window.__game.state.seats[0].club === 3)
-  await t.page.evaluate(() => (window.__game.state.seats[0].aim = (Math.atan2(-6, 135) * 180) / Math.PI))
-  for (let i = 0; i < 10; i++) {
-    await t.page.waitForFunction(() => window.__game.state.phase === 'aim' || window.__game.state.screen === 'gameover')
-    t.say('p1', { shot: { ...SQUARE, back: Math.round(200 * 0.87) } })
+  const order = await t.state(() => window.__game.state.called)
+  assert.equal(order.length, 10)
+  assert.deepEqual([...new Set(order)].sort(), [0, 1, 2, 3, 4], 'every green is called')
+  const seen = { p1: [], p2: [] }
+  for (let i = 0; i < 20; i++) {
+    await t.page.waitForFunction(() => window.__game.state.phase === 'aim')
+    // What's called, everywhere: the scene's beacon, the hole card, the map, every phone.
+    const at = await t.state(() => {
+      const g = window.__game
+      const s = g.state.seats[g.state.turn]
+      const green = g.TUNING.targets.greens[g.state.called[s.shots.length]]
+      return { id: s.id, green, ball: s.shots.length, club: g.CLUBS[s.club], aim: s.aim, called: g.party.public.called, line: g.party.public.ballsLeft, hud: g.hud, beacon: g.view.beaconOn() }
+    })
+    seen[at.id][at.ball] = at.green.yards
+    assert.equal(at.called.text, `Go for the ${at.green.yards} yd · ×${at.green.mult} green`)
+    assert.ok(at.line.endsWith(`the ${at.green.yards} yd · ×${at.green.mult}`), at.line)
+    assert.equal(at.hud.called, `${at.green.yards} yd · ×${at.green.mult}`)
+    assert.equal(at.hud.mapCalled, order[at.ball])
+    assert.equal(at.beacon, order[at.ball], 'the beacon is over the called green')
+    assert.ok(Math.abs(at.aim - (Math.atan2(at.green.side, at.green.yards) * 180) / Math.PI) < 0.01, 'aimed at the called green')
+    assert.ok(at.club.carry >= at.green.yards, `${at.club.name} reaches ${at.green.yards}`)
+    // A swing with just enough backswing for the distance, square.
+    t.say(at.id, { shot: { ...SQUARE, back: Math.round((200 * at.green.yards) / at.club.carry) } })
     await t.page.waitForFunction(() => window.__game.state.phase === 'result', null, { timeout: 10000 })
+    const banner = await t.state(() => window.__game.state.banner.text)
+    assert.match(banner, /^Called it! \+\d+$/)
     await t.page.waitForTimeout(650)
     await key(t.page, 'Enter')
-    await t.page.waitForFunction((n) => window.__game.state.phase !== 'result' || window.__game.state.screen === 'gameover', i)
+    await t.page.waitForFunction(() => window.__game.state.phase !== 'result' || window.__game.state.screen === 'gameover')
   }
   await t.page.waitForFunction(() => window.__game.state.screen === 'gameover')
-  const seat = await t.state(() => window.__game.state.seats[0])
-  assert.equal(seat.shots.length, 10)
-  assert.ok(seat.shots.every((s) => s.points > 0), JSON.stringify(seat.shots.map((s) => [s.carry, s.offline, s.points])))
+  // Both players were called the same greens, in the same order.
+  assert.deepEqual(seen.p1, seen.p2)
+  const seats = await t.state(() => window.__game.state.seats)
+  for (const seat of seats) {
+    assert.equal(seat.shots.length, 10)
+    assert.ok(seat.shots.every((s) => s.called && s.points >= 20), JSON.stringify(seat.shots.map((s) => [s.carry, s.offline, s.target, s.points])))
+  }
+  const save = await t.state(() => window.__game.save.data)
+  assert.equal(save.targetsBest.Ada, 999, 'the old free-for-all best is kept as it was')
+  assert.equal(save.calledBest.Ada, seats[0].shots.reduce((a, s) => a + s.points, 0))
   assert.equal(await t.state(() => window.__game.party.public.phase), 'over')
   await t.page.waitForFunction(() => window.__game.party.public.menu?.title === 'Challenge over')
   assert.deepEqual((await t.state(() => window.__game.party.public.menu)).items.map((i) => i.id), ['again', 'pick', 'title'])
   // The scorecard: one card in the middle of the screen, its buttons under the player's row.
   await t.page.waitForTimeout(100)
   const tiles = await t.state(() => window.__game.overMenu.items.map((_, i) => window.__game.overMenu.rect(i)))
-  const cardTop = tiles[0].y - 28 - 68 - 122 // the gap, one player's row, the heading
+  const cardTop = tiles[0].y - 28 - (2 * 78 - 10) - 122 // the gap, two players' rows, the heading
   const cardBottom = tiles.at(-1).y + tiles.at(-1).h + 30
   assert.ok(cardTop > 0 && cardBottom < 800, `the card fits the screen: ${cardTop} to ${cardBottom}`)
   assert.ok(Math.abs((cardTop + cardBottom) / 2 - 400) <= 1, `the card is centred: ${cardTop} to ${cardBottom}`)

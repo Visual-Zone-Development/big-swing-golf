@@ -306,7 +306,23 @@ export function createScenery(scene) {
     grp.add(base)
     const { group: flagpole, flag } = flagPole(g.color)
     grp.add(flagpole)
-    grp.userData = { flag }
+    // The called target (Target challenge): a glowing ring round the green and a beam of light
+    // up from the flag, seen from the tee at any distance. Hidden until this green is called.
+    const glow = (opacity, extra = {}) => new THREE.MeshBasicMaterial({ color: '#ffd23f', transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, ...extra })
+    const beacon = new THREE.Group()
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(outer + 1.6, 0.45, 8, 72).rotateX(Math.PI / 2).translate(0, 0.25, 0), glow(0.9))
+    // The beam fades out as it rises (alpha in its vertex colours): a column of gold light, not a tower.
+    const BEAM_H = 24
+    const beamGeo = new THREE.CylinderGeometry(1.1, 1.8, BEAM_H, 20, 6, true).translate(0, BEAM_H / 2, 0)
+    const fade = []
+    const pos = beamGeo.attributes.position
+    for (let k = 0; k < pos.count; k++) fade.push(1, 0.86, 0.3, Math.pow(1 - pos.getY(k) / BEAM_H, 1.6))
+    beamGeo.setAttribute('color', new THREE.Float32BufferAttribute(fade, 4))
+    const beam = new THREE.Mesh(beamGeo, glow(0.5, { color: '#ffffff', vertexColors: true }))
+    beacon.add(ring, beam)
+    beacon.visible = false
+    grp.add(beacon)
+    grp.userData = { flag, beacon, ring, beam }
     greens.add(grp)
   }
 
@@ -397,8 +413,12 @@ export function createScenery(scene) {
       ringTufts.mesh.visible = !light
       flora.forEach((f) => f.setLight(light)) // fewer trees, no bushes, all of them the cheap version
     },
-    /** Animate (camera: its position, for the trees' detail): the breeze (trees, palms, flags), the sea, boats bob, the lit green's flag glows, the lighthouse lamp pulses. */
-    update(dt, lit = -1, camera = null) {
+    /**
+     * Animate (camera: its position, for the trees' detail): the breeze (trees, palms, flags), the
+     * sea, boats bob, the lit green's flag glows, the called green's beacon pulses, the lighthouse
+     * lamp pulses.
+     */
+    update(dt, lit = -1, camera = null, called = -1) {
       clock += dt
       flora.forEach((f) => f.update(camera))
       wind.value = clock
@@ -412,8 +432,17 @@ export function createScenery(scene) {
         const f = g.userData.flag
         if (!f) return
         f.rotation.y = Math.sin(clock * 0.6 + i) * 0.15 // the breeze veers a little
-        f.material.emissive.set(lit === i ? '#ffffff' : '#000000')
-        f.material.emissiveIntensity = lit === i ? 0.35 + 0.25 * Math.sin(clock * 10) : 0
+        const glow = lit === i ? 0.35 + 0.25 * Math.sin(clock * 10) : called === i ? 0.2 + 0.12 * Math.sin(clock * 4) : 0
+        f.material.emissive.set(glow ? '#ffffff' : '#000000')
+        f.material.emissiveIntensity = glow
+        const { beacon, ring, beam } = g.userData
+        beacon.visible = called === i
+        if (beacon.visible) {
+          const pulse = 0.5 + 0.5 * Math.sin(clock * 3)
+          ring.scale.setScalar(1 + 0.06 * pulse)
+          ring.material.opacity = 0.65 + 0.3 * pulse
+          beam.material.opacity = 0.4 + 0.15 * pulse
+        }
       })
       boats.forEach((b, i) => {
         b.position.y = SEA_LEVEL + Math.sin(clock * 1.3 + i * 2) * 0.25

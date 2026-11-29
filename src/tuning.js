@@ -150,7 +150,10 @@ export const TUNING = {
       { r: 7, points: 20, name: 'Inner ring' },
       { r: 12, points: 10, name: 'On the green' }
     ],
-    balls: 10
+    balls: 10,
+    // Every ball the game calls a green (targets.js calledOrder): landing on it scores × this as well.
+    // Another green still scores its own points, without it.
+    calledBonus: 2
   },
   meter: {
     // Controller / keyboard: press to start, press to set power, press on the line for a straight shot.

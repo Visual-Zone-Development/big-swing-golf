@@ -33,7 +33,7 @@ import { readPhoneSwing, settle, strike, strokePower } from './shot.js'
 import { fairwayHalf, groundHeight, lieAt } from './terrain.js'
 import { clubFor, COURSE, courseStandings, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, scoreName, toPar, yardsToPin } from './course.js'
 import { greenReach } from './green.js'
-import { scoreLanding, standings } from './targets.js'
+import { calledOrder, scoreLanding, standings } from './targets.js'
 import { LEVEL_OPTIONS, levelId, LEVELS, levelOf } from './levels.js'
 import { bearing, describePutt, FT, GREEN, holeAt, planPutt, practicePutt, previewPutt, puttHeight, puttSpeed, puttStandings, puttStroke, readPutt, rollPutt, settlePutt, startLine } from './putting.js'
 
@@ -106,6 +106,9 @@ const sfx = createSfx(audio)
 const save = createSave(ID, 1, { longest: {}, targetsBest: {}, shots: 0, puttBest: {}, longestPutt: {}, courseBest: {}, roundBest: {} })
 save.data.puttBest ??= {} // saves from before the putting green
 save.data.longestPutt ??= {}
+// Called targets (0.17.0) score differently from the free-for-all before them, so their bests are
+// their own; targetsBest keeps the old free-for-all bests untouched.
+save.data.calledBest ??= {}
 save.data.outfits ??= {} // player name → { hat, top, acc }
 save.data.hands ??= {} // player name → 'R' | 'L', picked on the phone
 save.data.levels ??= {} // player name → 'easy' | 'normal' | 'pro' (levels.js)
@@ -134,13 +137,14 @@ const state = {
   banner: null, // { text, sub, color, t }
   resultTime: 0,
   lit: -1, // the green that was just hit
+  called: [], // Target challenge: the green called for each ball (calledOrder), the same for everyone
   recent: [], // the session's shots for the map: { x, z, color }
   safe: new Set(), // phones that have read the safety tips this party
   ready: new Set(), // seats that said I'm ready in this game's Line-up
   tipsGame: false, // this Line-up shows the safety tips (someone hasn't read them yet this party)
   lineupTime: 0
 }
-window.__game = { state, TUNING, party, settings, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud } }
+window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout } }
 const debug = new URLSearchParams(location.search).has('debug')
 
 const MODES = [
@@ -187,7 +191,7 @@ const wardrobeMenu = createMenu(
 /** What a mode is, in a line, for the picker's tiles on the phones. */
 const MODE_SHORT = {
   practice: 'Hit away and see every number',
-  targets: 'Ten balls at five ringed greens',
+  targets: 'Ten balls, each at the green we call',
   putting: 'A fresh putt every turn',
   putts: 'Nine holes on the green, fewest putts',
   course: `${HOLES.length} holes by the sea, par ${COURSE.par}`
@@ -388,6 +392,12 @@ function toHole(s) {
   s.done = false
 }
 const ballsLeft = (s) => TUNING.targets.balls - s.shots.length
+/** Target challenge: the index of the green called for this seat's next ball (-1 when none is left). */
+const calledFor = (s) => (isTargets() && s ? (state.called[s.shots.length] ?? -1) : -1)
+/** …and that green ({ yards, side, color, mult }), or null. */
+const calledGreen = (s) => TUNING.targets.greens[calledFor(s)] ?? null
+/** How the called target reads: '135 yd · ×2'. */
+const calledText = (g) => `${g.yards} yd · ×${g.mult}`
 
 party.on('join', (p) => {
   sfx.join()
@@ -461,6 +471,7 @@ function newGame() {
     s.ball = s.cup = null
   }
   state.hole = 0
+  state.called = isTargets() ? calledOrder((Math.random() * 2 ** 32) >>> 0) : []
   if (isPutts()) state.seats.forEach(toHole)
   if (isCourse()) state.seats.forEach(toTee)
   state.turn = 0
@@ -511,7 +522,12 @@ function startTurn() {
   state.lit = -1
   state.swingPose = 0
   if (isPutting()) setupPutt(s)
-  else if (isCourse() && s) {
+  else if (isTargets() && s && calledGreen(s)) {
+    // The called target: aimed at it, with a club that gets there inside a full swing.
+    const g = calledGreen(s)
+    s.aim = (Math.atan2(g.side, g.yards) * 180) / Math.PI
+    s.club = clubFor(g.yards + 5, CLUBS)
+  } else if (isCourse() && s) {
     // A full shot on the course: aimed at the pin, with the club that gets there.
     s.aim = 0
     // From sand the clubs go two-thirds as far, so it takes more club (or the wedge, if it reaches).
@@ -645,8 +661,8 @@ function gameOver() {
     }
   } else for (const r of standings(state.seats)) {
     const s = state.seats.find((x) => x.id === r.id)
-    if (r.total > (save.data.targetsBest[s.name] ?? -1)) {
-      save.data.targetsBest[s.name] = r.total
+    if (r.total > (save.data.calledBest[s.name] ?? -1)) {
+      save.data.calledBest[s.name] = r.total
       s.newBest = true
     }
   }
@@ -832,8 +848,10 @@ function flightUpdate(dt) {
     else sfx.land(fl.rough)
     view.land(fl.carry)
     if (isTargets()) {
-      const sc = scoreLanding(fl.carry)
+      const called = calledFor(sh.seat)
+      const sc = scoreLanding(fl.carry, TUNING.targets, called)
       sh.score = sc
+      sh.called = called
       if (sc.points) {
         state.lit = sc.green
         sfx.target(sc.ring)
@@ -841,11 +859,14 @@ function flightUpdate(dt) {
         view.burst(fl.carry, [TUNING.targets.greens[sc.green].color, GOLD, '#ffffff', TEAL], sc.ring === 0 ? 120 : 60)
         view.bump(sc.ring === 0 ? 0.8 : 0.4)
         buzz(sh.seat, sc.ring === 0 ? 220 : 100)
-        state.banner = { text: `+${sc.points}`, sub: sc.name, color: GOLD, t: 0, points: sc.points }
+        const hit = TUNING.targets.greens[sc.green]
+        state.banner = sc.called || called < 0
+          ? { text: called < 0 ? `+${sc.points}` : `Called it! +${sc.points}`, sub: sc.name, color: GOLD, t: 0, points: sc.points }
+          : { text: `Wrong green +${sc.points}`, sub: `The ${hit.yards} yd, not the ${TUNING.targets.greens[called].yards}`, color: TEAL, t: 0, points: sc.points }
       } else {
         sfx.miss()
         view.react(sh.seat.look, 'sad')
-        state.banner = { text: 'Missed', sub: `${sc.miss} yd from a green`, color: QUIET, t: 0 }
+        state.banner = { text: 'Missed', sub: `${sc.miss} yd from the ${called < 0 ? 'nearest green' : 'target'}`, color: QUIET, t: 0 }
       }
     }
   }
@@ -955,7 +976,7 @@ function finishShot() {
   view.mark(r.flight.rest, s.color)
   state.recent.push({ x: r.flight.rest.x, z: r.flight.rest.z, color: s.color })
   if (state.recent.length > 40) state.recent.shift()
-  const rec = { carry: r.carry, total: r.total, offline: r.offline, shape: r.shape, club: sh.club.short, points: sh.score?.points ?? 0 }
+  const rec = { carry: r.carry, total: r.total, offline: r.offline, shape: r.shape, club: sh.club.short, points: sh.score?.points ?? 0, target: sh.called ?? -1, called: Boolean(sh.score?.called) }
   s.shots.push(rec)
   if (!isTargets()) {
     // Practice: a long-drive record per player name, and a name for the shot.
@@ -1208,7 +1229,11 @@ function lineupUpdate(dt) {
         sfx.blip()
         publish()
       }
-    } else if (x.kind === 'tv' && input.navX) stepLevel(x, input.navX)
+    } else if (x.kind === 'tv') {
+      if (input.navX) stepLevel(x, input.navX)
+      const hit = input.pointer.pressed && lineupLayout?.arrows.find((r) => inside(input.pointer, r))
+      if (hit) stepLevel(x, hit.d)
+    }
   }
   const early = solo || !state.tipsGame || state.lineupTime > TUNING.safetyMin
   const ok = input.pressed('a') || (input.pointer.pressed && inside(input.pointer, SAFETY_OK))
@@ -1250,7 +1275,10 @@ function publish() {
   else if (state.screen === 'gameover') phoneMenus.publish(overMenu, isCourse() ? 'Round over' : 'Challenge over')
   else if (state.screen === 'pick') phoneMenus.publish(pickMenu, 'What are we playing?')
   else phoneMenus.publish(null)
-  party.public.ballsLeft = isTargets() && s ? `${s.name}: ball ${Math.min(TUNING.targets.balls, s.shots.length + 1)} of ${TUNING.targets.balls}` : isPutts() && s ? `Hole ${state.hole + 1} of ${PT.holes} · ${s.name} is away` : isCourse() && s?.ball ? `Hole ${state.hole + 1} of ${HOLES.length} · ${hole().name} · par ${hole().par} · ${s.name} is away, ${Math.round(yardsToPin(s.ball, s.cup))} yd out` : ''
+  // Target challenge: the green called for this ball, for every phone.
+  const cg = calledGreen(s)
+  party.public.called = cg ? { yards: cg.yards, mult: cg.mult, color: cg.color, text: `Go for the ${calledText(cg)} green` } : null
+  party.public.ballsLeft = isTargets() && s ? `${s.name}: ball ${Math.min(TUNING.targets.balls, s.shots.length + 1)} of ${TUNING.targets.balls}${cg ? ` · the ${calledText(cg)}` : ''}` : isPutts() && s ? `Hole ${state.hole + 1} of ${PT.holes} · ${s.name} is away` : isCourse() && s?.ball ? `Hole ${state.hole + 1} of ${HOLES.length} · ${hole().name} · par ${hole().par} · ${s.name} is away, ${Math.round(yardsToPin(s.ball, s.cup))} yd out` : ''
   // Every phone gets its own view, seated or not (a phone that joins mid-game sees it at once).
   for (const p of party.players) {
     if (p.kind !== 'phone') continue
@@ -1333,6 +1361,7 @@ function draw(dt) {
     swing: inGame ? state.swingPose : 0,
     hand: s?.hand ?? settings.data.hand,
     lit: state.lit,
+    called: inGame && isTargets() && (state.phase === 'aim' || state.phase === 'meter' || state.phase === 'flight') ? calledFor(s) : -1,
     targets: !(inGame && isCourse()),
     dt,
     reducedShake: settings.data.reducedShake
@@ -1519,7 +1548,7 @@ const TITLE_CARD = {
 }
 const MODE_TEXT = {
   practice: 'Hit as many as you like and see every number: carry, curve, club speed, tempo.',
-  targets: 'Ten balls each at five ringed greens. Further greens are worth more.',
+  targets: 'Ten balls each. Every ball, we call a green: land on it for double points. Further greens are worth more.',
   putting: 'A fresh putt every turn, short, middling and long. The help reads the break.',
   putts: 'Nine holes, fewest putts wins. Whoever is farthest from the cup putts next.',
   course: `${HOLES.length} holes by the sea, par ${COURSE.par}: ${HOLES.map((h) => h.name).join(', ')}. Everyone tees off, then whoever is farthest from the pin plays next. Fewest strokes wins.`
@@ -2040,6 +2069,7 @@ function levelTag(s, x, y, px, { draw = true, dark = false } = {}) {
 function drawHud(s) {
   hud = {}
   if (!s) return
+  lineupLayout = null
   if (state.phase === 'lineup') {
     drawLineup()
     if (input.mode === 'mouse' || input.mode === 'touch') drawPauseButton()
@@ -2051,6 +2081,7 @@ function drawHud(s) {
     clubCard(s)
     nameTag(s)
     pinTag(s)
+    targetTag(s)
   }
   const pointer = input.mode === 'mouse' || input.mode === 'touch'
   // Pause: a button for mouse and touch; controllers and keys have Start / Esc.
@@ -2082,7 +2113,8 @@ function drawHud(s) {
   ctx.restore()
   // The moment: one ribbon, said once, that bounces in and fades.
   if (state.banner) drawBanner(state.banner)
-  if (state.mode === 'practice' && state.recent.length && state.phase !== 'flight') drawMap()
+  // The shot map: practice once there are shots on it; the Target challenge always (the called green is ringed on it).
+  if (((state.mode === 'practice' && state.recent.length) || isTargets()) && state.phase !== 'flight') drawMap()
   if (isCourse() && state.phase !== 'flight') drawHoleMap(s)
   // Join with code: top right (the bottom left is the club card's).
   drawJoinBadge(ctx, party, W - 210 - (pointer ? 104 : 32), 32)
@@ -2214,7 +2246,9 @@ function holeBadge(s) {
   else if (isTargets()) {
     // The ball being played counts from the address until it's scored (finishShot records it).
     const ball = Math.min(TUNING.targets.balls, s.shots.length + (state.phase === 'aim' || state.phase === 'meter' || state.phase === 'flight' ? 1 : 0))
-    ;[num, title, sub] = [String(ball), `Ball ${ball} of ${TUNING.targets.balls}`, 'Target challenge']
+    const g = state.phase === 'result' ? null : calledGreen(s)
+    ;[num, title, sub] = [String(ball), `Ball ${ball} of ${TUNING.targets.balls}`, g ? `Go for the ${calledText(g)}` : 'Target challenge']
+    hud.called = g ? calledText(g) : null
   } else return
   hud.badge = title
   // A navy card: the num in a gold disc, the title, and the line under it.
@@ -2354,6 +2388,38 @@ function nameTag(s) {
 }
 
 /** Over the flag: how far it is (yards on the course, feet on the green). */
+/**
+ * Target challenge: over the called green's flag, a gold tag with its distance and multiplier
+ * (riding the top edge when the flag's top is off screen), so it's clear which one to go for.
+ */
+function targetTag(s) {
+  const g = calledGreen(s)
+  if (!g) return
+  const p = view.targetTop(calledFor(s))
+  if (!p || p.x < 60 || p.x > W - 60 || p.y > H - 80) return
+  const words = `${g.yards} yd`
+  const mult = `×${g.mult}`
+  hud.targetTag = `${words} ${mult}`
+  const rs = Math.min(ts(), 1.2)
+  const font = lilita(26 * rs)
+  const mFont = rubik(18 * rs, 800)
+  ctx.font = font
+  const ww = ctx.measureText(words).width
+  ctx.font = mFont
+  const mw = ctx.measureText(mult).width + 16
+  const w = ww + mw + 36
+  const y = Math.max(12, p.y - 50)
+  panel(p.x - w / 2, y, w, 40, 14, GOLD)
+  ctx.fillStyle = GOLD
+  ctx.beginPath()
+  ctx.moveTo(p.x - 9, y + 40)
+  ctx.lineTo(p.x + 9, y + 40)
+  ctx.lineTo(p.x, y + 51)
+  ctx.fill()
+  plain(words, p.x - w / 2 + 14 + ww / 2, y + 22, font, NAVY)
+  panel(p.x + w / 2 - 12 - mw, y + 8, mw, 24, 12, NAVY)
+  plain(mult, p.x + w / 2 - 12 - mw / 2, y + 21, mFont, g.color)
+}
 function pinTag(s) {
   if (!s.ball || !s.cup) return
   const p = view.flagTop()
@@ -2378,80 +2444,199 @@ function pinTag(s) {
 }
 
 const TIPS = [
-  ['Give yourself room', 'Stand where a full swing can’t reach anyone or anything: people, pets, the TV, lamps.', TEAL, 'room'],
-  ['Hold on tight', 'Grip your phone in both hands all the way through the swing. A grippy case or a wrist strap helps.', PINK, 'grip'],
-  ['Smooth beats hard', 'A smooth swing reads just as well as a wild one. Never let go of the phone.', LIME, 'smooth']
+  ['Give yourself room', 'Keep a full swing clear of people, pets, the TV and lamps.', TEAL, 'room'],
+  ['Hold on tight', 'Both hands on the phone all the way through. A wrist strap helps.', PINK, 'grip'],
+  ['Smooth beats hard', 'A smooth swing reads as well as a wild one. Never let go.', LIME, 'smooth']
 ]
 const LEVEL_COLOR = { easy: LIME, normal: TEAL, pro: PINK }
+const NAVY = '#0b1a36'
+const CREAM = '#fff4dc'
+/** The Line-up's blocks as drawn this frame (screen space), for the tests: { header, tips, cards, say, start }. */
+let lineupLayout = null
+/** Words wrapped into at most `lines` lines of width: the font shrinks (to 60%) until they fit. */
+function fitWrap(make, px, width, lines, str) {
+  for (let size = Math.round(px); ; size--) {
+    const out = wrapLines(str, width, make(size))
+    const widest = Math.max(...out.map((l) => ctx.measureText(l).width))
+    if ((out.length <= lines && widest <= width) || size <= px * 0.6) {
+      if (out.length > lines || widest > width) overflow.push([str, Math.round(widest), Math.round(width)])
+      return { font: make(size), lines: out.slice(0, lines), size }
+    }
+  }
+}
+/** What the Line-up asks everyone to do, in one line. */
+function lineupSay(solo) {
+  if (solo) return 'Pick your level, then start'
+  const waiting = notReady()
+  if (!waiting.length) return 'Everyone’s ready!'
+  const names = waiting.map((x) => x.name)
+  const who = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.length} players`
+  const phones = waiting.some((x) => x.kind === 'phone')
+  const pads = waiting.some((x) => x.kind === 'local')
+  const how = phones && pads ? 'tap I’m ready, or press ' + input.label('a') : phones ? 'tap I’m ready on your phone' : 'press ' + input.label('a')
+  return `Waiting for ${who}: pick a level, then ${how}`
+}
 /**
- * The Line-up, before the first swing of every game: a card per player with their level (what it
- * does, in a line) and whether they're ready, the beans lined up behind, and on a party's first
- * game the safety tips across the top.
+ * The Line-up, before the first swing of every game, top to bottom: what's being played; the
+ * safety tips (in full on a party's first game, as three short reminders after that, none when no
+ * phone swings); a card per player with their level and whether they're ready; one line saying who
+ * the game is waiting for; and the one gold button that starts it. No two of them overlap, at any
+ * player count or text size (`lineupLayout`, checked by the tests).
  */
 function drawLineup() {
-  veil(0.35)
+  veil(0.3)
   ctx.save()
   ctx.translate(0, DY)
+  const solo = state.seats[0]?.kind === 'tv'
+  const phones = state.seats.some((x) => x.kind === 'phone')
+  const M = 36 // margin from the screen's edges
+  const L = (lineupLayout = { cards: [], tips: null, arrows: [] })
+  const box = (x, y, w, h) => ({ x: Math.round(x), y: Math.round(y + DY), w: Math.round(w), h: Math.round(h) })
+
+  // What we're playing: Line-up on top, the game in a cream pill under it.
   const game = MODES.find((m) => m.value === state.mode)?.title ?? ''
-  text('Line-up', W / 2, 66, head(56), GOLD)
-  text(game, W / 2, 112, fitFont((px) => body(px, 500), 24, W - 200, game), INK)
-  if (state.tipsGame) {
-    // Before you swing: three tips in a strip.
-    const tw = Math.min(1180, W - 60)
-    const col = tw / 3
-    const x0 = W / 2 - tw / 2
-    panel(x0, 142, tw, 130, 22)
-    TIPS.forEach(([t, line, color, icon], i) => {
-      const x = x0 + i * col
-      dot(x + 44, 180, 24, color)
-      ctx.save()
-      ctx.translate(x + 44, 180)
-      ctx.scale(0.7, 0.7)
-      ctx.translate(-(x + 44), -180)
-      safetyIcon(icon, x + 44, 180)
-      ctx.restore()
-      text(t, x + 80, 176, fitFont(body, 22, col - 96, t), INK, 'left')
-      wrap(line, x + 24, 218, col - 40, body(16, 500), QUIET, text, 21)
+  text('Line-up', W / 2, 54, fitFont(head, 52, W - 2 * M, 'Line-up'), GOLD)
+  const gameFont = fitFont((px) => rubik(px, 700), 22 * Math.min(ts(), 1.25), W - 2 * M - 40, game)
+  ctx.font = gameFont
+  const gw = ctx.measureText(game).width + 40
+  panel(W / 2 - gw / 2, 84, gw, 38, 19, CREAM)
+  plain(game, W / 2, 104, gameFont, NAVY)
+  L.header = box(W / 2 - gw / 2, 30, gw, 92)
+  let y = 140
+
+  // The safety tips: in full the first time in a party, then three short reminders.
+  if (phones) {
+    const gap = 16
+    const tw = (W - 2 * M - 2 * gap) / 3
+    const th = state.tipsGame ? 136 : 56
+    // The three lines share one size: the largest at which each fits in two lines.
+    const lineSize = Math.min(...TIPS.map(([, line]) => fitWrap((px) => rubik(px, 500), 20 * Math.min(ts(), 1.25), tw - 40, 2, line).size))
+    TIPS.forEach(([title, line, color, icon], i) => {
+      const x = M + i * (tw + gap)
+      if (state.tipsGame) {
+        panel(x, y, tw, th, 22, CREAM)
+        tipIcon(icon, color, x + 44, y + 42, 26)
+        plain(title, x + 82, y + 42, fitFont((px) => rubik(px, 800), 24 * Math.min(ts(), 1.25), tw - 98, title), NAVY, 'left')
+        const w = fitWrap((px) => rubik(px, 500), lineSize, tw - 40, 2, line)
+        w.lines.forEach((l, k) => plain(l, x + 20, y + 86 + k * Math.round(w.size * 1.3), w.font, '#3a4a68', 'left'))
+      } else {
+        panel(x, y, tw, th, 28, 'rgba(11,26,54,0.86)')
+        tipIcon(icon, color, x + 30, y + th / 2, 18)
+        text(title, x + 58, y + th / 2, fitFont((px) => rubik(px, 700), 22 * Math.min(ts(), 1.25), tw - 74, title), INK, 'left')
+      }
     })
+    L.tips = { ...box(M, y, W - 2 * M, th), full: state.tipsGame }
+    y += th + 20
   }
-  // A card per player.
+
+  // A card per player: colour and name, the level as a big pill (‹ › when this machine changes
+  // it), what the level does, and a status bar: Ready in lime, or what they still have to do.
   const n = state.seats.length
   const gap = 16
-  const cw = Math.min(290, (W - 60 - (n - 1) * gap) / n)
-  const ch = 196
-  const y = state.tipsGame ? 292 : 150 // above the beans at the tee
+  const cw = Math.min(300, (W - 2 * M - (n - 1) * gap) / n)
+  const ch = 236
   const x0 = W / 2 - (n * cw + (n - 1) * gap) / 2
-  const solo = state.seats[0]?.kind === 'tv'
+  const rs = Math.min(ts(), 1.25)
   state.seats.forEach((x, i) => {
     const cx = x0 + i * (cw + gap)
-    const L = levelOf(x.level)
-    const ready = state.ready.has(x.id)
+    const lv = levelOf(x.level)
+    const ready = state.ready.has(x.id) || (solo && x.kind === 'tv')
     const here = connected(x)
-    panel(cx, y, cw, ch, 22, ready ? 'rgba(11,26,54,0.94)' : 'rgba(11,26,54,0.8)')
+    const ours = x.kind === 'tv' || x.kind === 'local' // changed with ◀ ▶ on this machine
+    panel(cx, y, cw, ch, 24, 'rgba(11,26,54,0.9)')
+    if (ready && !solo) {
+      ctx.strokeStyle = LIME
+      ctx.lineWidth = 4
+      ctx.beginPath()
+      ctx.roundRect(cx + 2, y + 2, cw - 4, ch - 4, 22)
+      ctx.stroke()
+    }
     ctx.save()
-    ctx.globalAlpha = here ? 1 : 0.5
-    dot(cx + 26, y + 30, 11, x.color)
-    text(x.name, cx + 46, y + 31, fitFont(body, 24, cw - 64, x.name), INK, 'left')
-    // The level: a big pill in its colour, and what it does.
+    ctx.globalAlpha = here ? 1 : 0.45
+    // Colour disc with the initial, and the name.
+    dot(cx + 34, y + 36, 18, x.color)
+    plain(x.name.slice(0, 1).toUpperCase(), cx + 34, y + 37, rubik(20, 800), NAVY)
+    text(x.name, cx + 62, y + 37, fitFont((px) => rubik(px, 800), 26 * rs, cw - 78, x.name), INK, 'left')
+    // The level pill.
+    const px = cx + 16
     const pw = cw - 32
-    panel(cx + 16, y + 56, pw, 46, 23, LEVEL_COLOR[L.id])
-    plain(L.label, cx + 16 + pw / 2, y + 80, head(30), '#0b1a36')
-    const subFont = body(15, 500)
-    wrapLines(L.sub, cw - 32, subFont).slice(0, 2).forEach((line, k) => text(line, cx + cw / 2, y + 122 + k * 20, subFont, QUIET))
-    // Ready, or how to pick.
-    const status = x.kind === 'phone' ? (ready ? 'Ready ✓' : 'Picking on their phone…') : x.kind === 'local' ? (ready ? 'Ready ✓' : `◀ ▶ level · ${input.label('a')} ready`) : '◀ ▶ to change'
-    text(status, cx + cw / 2, y + 172, fitFont(body, 19, cw - 24, status), ready ? LIME : x.kind === 'phone' ? QUIET : GOLD)
+    panel(px, y + 66, pw, 54, 27, LEVEL_COLOR[lv.id])
+    plain(lv.label, cx + cw / 2, y + 95, fitFont(head, 32 * rs, pw - (ours ? 84 : 24), lv.label), NAVY)
+    if (ours) {
+      plain('‹', px + 24, y + 91, rubik(34, 800), NAVY)
+      plain('›', px + pw - 24, y + 91, rubik(34, 800), NAVY)
+      // A click or tap on either end changes it too (playing on this screen with a mouse or touch).
+      if (x.kind === 'tv') L.arrows.push({ d: -1, ...box(px, y + 66, 54, 54) }, { d: 1, ...box(px + pw - 54, y + 66, 54, 54) })
+    }
+    const sub = fitWrap((px) => rubik(px, 500), 18 * rs, cw - 28, 2, lv.sub)
+    sub.lines.forEach((l, k) => text(l, cx + cw / 2, y + 142 + k * Math.round(sub.size * 1.25), sub.font, QUIET))
+    // Status.
+    const status = !here ? 'Away' : solo ? (input.mode === 'mouse' || input.mode === 'touch' ? '‹ › to change' : '◀ ▶ to change') : ready ? '✓ Ready' : x.kind === 'phone' ? 'Picking on their phone' : `${input.label('a')} when ready`
+    const sy = y + ch - 54
+    panel(cx + 16, sy, cw - 32, 38, 19, ready && !solo ? LIME : 'rgba(255,255,255,0.1)')
+    const sFont = fitFont((px) => rubik(px, 700), 19 * rs, cw - 56, status)
+    if (ready && !solo) plain(status, cx + cw / 2, sy + 20, sFont, NAVY)
+    else text(status, cx + cw / 2, sy + 20, sFont, solo ? GOLD : QUIET)
     ctx.restore()
+    L.cards.push({ ...box(cx, y, cw, ch), name: x.name, level: lv.id, ready, status })
   })
-  // How it starts.
+
+  // How it starts: one gold button on the bottom edge (a press on A works too), with the line
+  // above it saying who we're waiting for. While the tips are up it fills as they're read.
   const early = solo || !state.tipsGame || state.lineupTime > TUNING.safetyMin
-  if (!solo) text(state.seats.some((x) => x.kind === 'phone') ? 'Pick your level on your phone, then tap I’m ready' : 'Everyone presses ' + input.label('a') + ' when ready', W / 2, 694, body(22, 500), INK)
-  if (early) {
-    if (input.mode === 'touch' || input.mode === 'mouse') {
-      panel(SAFETY_OK.x, SAFETY_OK.y - DY, SAFETY_OK.w, SAFETY_OK.h, 32, GOLD)
-      text(solo ? 'Start' : 'Start now', W / 2, SAFETY_OK.y - DY + SAFETY_OK.h / 2 + 1, body(26), '#0b1a36')
-    } else text(`${input.label('a')} to start${solo ? '' : ' now'}`, W / 2, solo ? 700 : 736, body(24), GOLD)
+  const pointer = input.mode === 'mouse' || input.mode === 'touch'
+  const label = solo ? 'Start' : 'Start now'
+  const key = pointer ? '' : input.label('a')
+  const bFont = rubik(26 * Math.min(ts(), 1.15), 800)
+  const kFont = rubik(20 * Math.min(ts(), 1.15), 800)
+  ctx.font = bFont
+  const lw = ctx.measureText(label).width
+  ctx.font = kFont
+  const kw = key ? ctx.measureText(key).width + 24 : 0
+  const bw = Math.round(Math.max(220, lw + kw + (key ? 14 : 0) + 64))
+  const bh = 64
+  const by = MIN_H - M - bh
+  Object.assign(SAFETY_OK, { x: Math.round(W / 2 - bw / 2), y: by + DY, w: bw, h: bh })
+  const bx = W / 2 - bw / 2
+  panel(bx, by, bw, bh, 32, early ? GOLD : 'rgba(255,210,63,0.35)')
+  if (!early) {
+    // Filling up while the tips can be read.
+    ctx.save()
+    ctx.beginPath()
+    ctx.roundRect(bx, by, bw, bh, 32)
+    ctx.clip()
+    ctx.fillStyle = GOLD
+    ctx.fillRect(bx, by, (bw * state.lineupTime) / TUNING.safetyMin, bh)
+    ctx.restore()
   }
+  let lx = W / 2 - (lw + kw + (key ? 14 : 0)) / 2
+  if (key) {
+    panel(lx, by + 15, kw, 34, 10, NAVY)
+    plain(key, lx + kw / 2, by + 33, kFont, GOLD)
+    lx += kw + 14
+  }
+  plain(label, lx, by + 33, bFont, NAVY, 'left')
+  L.start = { ...box(bx, by, bw, bh), ready: early, label: key ? `${key} ${label}` : label }
+  // Who we're waiting for, on a navy pill above the button.
+  const say = lineupSay(solo)
+  const sayFont = fitFont((px) => rubik(px, 700), 22 * Math.min(ts(), 1.25), W - 2 * M - 40, say)
+  ctx.font = sayFont
+  const sw = ctx.measureText(say).width + 40
+  const sh = 44
+  const syy = by - 14 - sh
+  panel(W / 2 - sw / 2, syy, sw, sh, 22, 'rgba(11,26,54,0.86)')
+  text(say, W / 2, syy + 23, sayFont, notReady().length || solo ? INK : LIME)
+  L.say = { ...box(W / 2 - sw / 2, syy, sw, sh), text: say }
+  ctx.restore()
+}
+/** A tip's icon: its glyph on a disc in its colour. */
+function tipIcon(kind, color, x, y, r) {
+  dot(x, y, r, color)
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.scale(r / 34, r / 34)
+  ctx.translate(-x, -y)
+  safetyIcon(kind, x, y)
   ctx.restore()
 }
 /** Simple glyphs for the tips: arms out, two hands on a phone, a smooth arc. */
@@ -2734,6 +2919,16 @@ function drawMap() {
     ctx.fillText(String(yd), x + 2, sy(yd * YD) - 7)
   }
   for (const g of TUNING.targets.greens) dot(sx(g.side * YD), sy(g.yards * YD), 5, g.color)
+  // The called target: a gold ring round its dot.
+  const cg = state.phase === 'aim' || state.phase === 'meter' || state.phase === 'flight' ? calledGreen(seat()) : null
+  if (cg) {
+    ctx.strokeStyle = GOLD
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(sx(cg.side * YD), sy(cg.yards * YD), 10, 0, Math.PI * 2)
+    ctx.stroke()
+    hud.mapCalled = TUNING.targets.greens.indexOf(cg)
+  }
   state.recent.forEach((p, i) => {
     // Kept inside the map: a ball far off to the side (in the sea) sits on its edge.
     const px = clamp(sx(p.x), x + 6, x + w - 6)
@@ -2884,7 +3079,7 @@ function drawResults() {
     title = 'Target challenge'
     rows = standings(state.seats).map((r) => {
       const s = seat(r)
-      return { s, total: r.total, detail: `${s.shots.filter((x) => x.points).length}/${s.shots.length} on target` }
+      return { s, total: r.total, detail: `${s.shots.filter((x) => x.called).length}/${s.shots.length} called` }
     })
   }
   const L = resultsLayout(rows.length)

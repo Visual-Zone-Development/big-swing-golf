@@ -140,7 +140,7 @@ const state = {
   tipsGame: false, // this Line-up shows the safety tips (someone hasn't read them yet this party)
   lineupTime: 0
 }
-window.__game = { state, TUNING, party, settings, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud } }
+window.__game = { state, TUNING, party, settings, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout } }
 const debug = new URLSearchParams(location.search).has('debug')
 
 const MODES = [
@@ -1208,7 +1208,11 @@ function lineupUpdate(dt) {
         sfx.blip()
         publish()
       }
-    } else if (x.kind === 'tv' && input.navX) stepLevel(x, input.navX)
+    } else if (x.kind === 'tv') {
+      if (input.navX) stepLevel(x, input.navX)
+      const hit = input.pointer.pressed && lineupLayout?.arrows.find((r) => inside(input.pointer, r))
+      if (hit) stepLevel(x, hit.d)
+    }
   }
   const early = solo || !state.tipsGame || state.lineupTime > TUNING.safetyMin
   const ok = input.pressed('a') || (input.pointer.pressed && inside(input.pointer, SAFETY_OK))
@@ -2040,6 +2044,7 @@ function levelTag(s, x, y, px, { draw = true, dark = false } = {}) {
 function drawHud(s) {
   hud = {}
   if (!s) return
+  lineupLayout = null
   if (state.phase === 'lineup') {
     drawLineup()
     if (input.mode === 'mouse' || input.mode === 'touch') drawPauseButton()
@@ -2378,80 +2383,199 @@ function pinTag(s) {
 }
 
 const TIPS = [
-  ['Give yourself room', 'Stand where a full swing can’t reach anyone or anything: people, pets, the TV, lamps.', TEAL, 'room'],
-  ['Hold on tight', 'Grip your phone in both hands all the way through the swing. A grippy case or a wrist strap helps.', PINK, 'grip'],
-  ['Smooth beats hard', 'A smooth swing reads just as well as a wild one. Never let go of the phone.', LIME, 'smooth']
+  ['Give yourself room', 'Keep a full swing clear of people, pets, the TV and lamps.', TEAL, 'room'],
+  ['Hold on tight', 'Both hands on the phone all the way through. A wrist strap helps.', PINK, 'grip'],
+  ['Smooth beats hard', 'A smooth swing reads as well as a wild one. Never let go.', LIME, 'smooth']
 ]
 const LEVEL_COLOR = { easy: LIME, normal: TEAL, pro: PINK }
+const NAVY = '#0b1a36'
+const CREAM = '#fff4dc'
+/** The Line-up's blocks as drawn this frame (screen space), for the tests: { header, tips, cards, say, start }. */
+let lineupLayout = null
+/** Words wrapped into at most `lines` lines of width: the font shrinks (to 60%) until they fit. */
+function fitWrap(make, px, width, lines, str) {
+  for (let size = Math.round(px); ; size--) {
+    const out = wrapLines(str, width, make(size))
+    const widest = Math.max(...out.map((l) => ctx.measureText(l).width))
+    if ((out.length <= lines && widest <= width) || size <= px * 0.6) {
+      if (out.length > lines || widest > width) overflow.push([str, Math.round(widest), Math.round(width)])
+      return { font: make(size), lines: out.slice(0, lines), size }
+    }
+  }
+}
+/** What the Line-up asks everyone to do, in one line. */
+function lineupSay(solo) {
+  if (solo) return 'Pick your level, then start'
+  const waiting = notReady()
+  if (!waiting.length) return 'Everyone’s ready!'
+  const names = waiting.map((x) => x.name)
+  const who = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.length} players`
+  const phones = waiting.some((x) => x.kind === 'phone')
+  const pads = waiting.some((x) => x.kind === 'local')
+  const how = phones && pads ? 'tap I’m ready, or press ' + input.label('a') : phones ? 'tap I’m ready on your phone' : 'press ' + input.label('a')
+  return `Waiting for ${who}: pick a level, then ${how}`
+}
 /**
- * The Line-up, before the first swing of every game: a card per player with their level (what it
- * does, in a line) and whether they're ready, the beans lined up behind, and on a party's first
- * game the safety tips across the top.
+ * The Line-up, before the first swing of every game, top to bottom: what's being played; the
+ * safety tips (in full on a party's first game, as three short reminders after that, none when no
+ * phone swings); a card per player with their level and whether they're ready; one line saying who
+ * the game is waiting for; and the one gold button that starts it. No two of them overlap, at any
+ * player count or text size (`lineupLayout`, checked by the tests).
  */
 function drawLineup() {
-  veil(0.35)
+  veil(0.3)
   ctx.save()
   ctx.translate(0, DY)
+  const solo = state.seats[0]?.kind === 'tv'
+  const phones = state.seats.some((x) => x.kind === 'phone')
+  const M = 36 // margin from the screen's edges
+  const L = (lineupLayout = { cards: [], tips: null, arrows: [] })
+  const box = (x, y, w, h) => ({ x: Math.round(x), y: Math.round(y + DY), w: Math.round(w), h: Math.round(h) })
+
+  // What we're playing: Line-up on top, the game in a cream pill under it.
   const game = MODES.find((m) => m.value === state.mode)?.title ?? ''
-  text('Line-up', W / 2, 66, head(56), GOLD)
-  text(game, W / 2, 112, fitFont((px) => body(px, 500), 24, W - 200, game), INK)
-  if (state.tipsGame) {
-    // Before you swing: three tips in a strip.
-    const tw = Math.min(1180, W - 60)
-    const col = tw / 3
-    const x0 = W / 2 - tw / 2
-    panel(x0, 142, tw, 130, 22)
-    TIPS.forEach(([t, line, color, icon], i) => {
-      const x = x0 + i * col
-      dot(x + 44, 180, 24, color)
-      ctx.save()
-      ctx.translate(x + 44, 180)
-      ctx.scale(0.7, 0.7)
-      ctx.translate(-(x + 44), -180)
-      safetyIcon(icon, x + 44, 180)
-      ctx.restore()
-      text(t, x + 80, 176, fitFont(body, 22, col - 96, t), INK, 'left')
-      wrap(line, x + 24, 218, col - 40, body(16, 500), QUIET, text, 21)
+  text('Line-up', W / 2, 54, fitFont(head, 52, W - 2 * M, 'Line-up'), GOLD)
+  const gameFont = fitFont((px) => rubik(px, 700), 22 * Math.min(ts(), 1.25), W - 2 * M - 40, game)
+  ctx.font = gameFont
+  const gw = ctx.measureText(game).width + 40
+  panel(W / 2 - gw / 2, 84, gw, 38, 19, CREAM)
+  plain(game, W / 2, 104, gameFont, NAVY)
+  L.header = box(W / 2 - gw / 2, 30, gw, 92)
+  let y = 140
+
+  // The safety tips: in full the first time in a party, then three short reminders.
+  if (phones) {
+    const gap = 16
+    const tw = (W - 2 * M - 2 * gap) / 3
+    const th = state.tipsGame ? 136 : 56
+    // The three lines share one size: the largest at which each fits in two lines.
+    const lineSize = Math.min(...TIPS.map(([, line]) => fitWrap((px) => rubik(px, 500), 20 * Math.min(ts(), 1.25), tw - 40, 2, line).size))
+    TIPS.forEach(([title, line, color, icon], i) => {
+      const x = M + i * (tw + gap)
+      if (state.tipsGame) {
+        panel(x, y, tw, th, 22, CREAM)
+        tipIcon(icon, color, x + 44, y + 42, 26)
+        plain(title, x + 82, y + 42, fitFont((px) => rubik(px, 800), 24 * Math.min(ts(), 1.25), tw - 98, title), NAVY, 'left')
+        const w = fitWrap((px) => rubik(px, 500), lineSize, tw - 40, 2, line)
+        w.lines.forEach((l, k) => plain(l, x + 20, y + 86 + k * Math.round(w.size * 1.3), w.font, '#3a4a68', 'left'))
+      } else {
+        panel(x, y, tw, th, 28, 'rgba(11,26,54,0.86)')
+        tipIcon(icon, color, x + 30, y + th / 2, 18)
+        text(title, x + 58, y + th / 2, fitFont((px) => rubik(px, 700), 22 * Math.min(ts(), 1.25), tw - 74, title), INK, 'left')
+      }
     })
+    L.tips = { ...box(M, y, W - 2 * M, th), full: state.tipsGame }
+    y += th + 20
   }
-  // A card per player.
+
+  // A card per player: colour and name, the level as a big pill (‹ › when this machine changes
+  // it), what the level does, and a status bar: Ready in lime, or what they still have to do.
   const n = state.seats.length
   const gap = 16
-  const cw = Math.min(290, (W - 60 - (n - 1) * gap) / n)
-  const ch = 196
-  const y = state.tipsGame ? 292 : 150 // above the beans at the tee
+  const cw = Math.min(300, (W - 2 * M - (n - 1) * gap) / n)
+  const ch = 236
   const x0 = W / 2 - (n * cw + (n - 1) * gap) / 2
-  const solo = state.seats[0]?.kind === 'tv'
+  const rs = Math.min(ts(), 1.25)
   state.seats.forEach((x, i) => {
     const cx = x0 + i * (cw + gap)
-    const L = levelOf(x.level)
-    const ready = state.ready.has(x.id)
+    const lv = levelOf(x.level)
+    const ready = state.ready.has(x.id) || (solo && x.kind === 'tv')
     const here = connected(x)
-    panel(cx, y, cw, ch, 22, ready ? 'rgba(11,26,54,0.94)' : 'rgba(11,26,54,0.8)')
+    const ours = x.kind === 'tv' || x.kind === 'local' // changed with ◀ ▶ on this machine
+    panel(cx, y, cw, ch, 24, 'rgba(11,26,54,0.9)')
+    if (ready && !solo) {
+      ctx.strokeStyle = LIME
+      ctx.lineWidth = 4
+      ctx.beginPath()
+      ctx.roundRect(cx + 2, y + 2, cw - 4, ch - 4, 22)
+      ctx.stroke()
+    }
     ctx.save()
-    ctx.globalAlpha = here ? 1 : 0.5
-    dot(cx + 26, y + 30, 11, x.color)
-    text(x.name, cx + 46, y + 31, fitFont(body, 24, cw - 64, x.name), INK, 'left')
-    // The level: a big pill in its colour, and what it does.
+    ctx.globalAlpha = here ? 1 : 0.45
+    // Colour disc with the initial, and the name.
+    dot(cx + 34, y + 36, 18, x.color)
+    plain(x.name.slice(0, 1).toUpperCase(), cx + 34, y + 37, rubik(20, 800), NAVY)
+    text(x.name, cx + 62, y + 37, fitFont((px) => rubik(px, 800), 26 * rs, cw - 78, x.name), INK, 'left')
+    // The level pill.
+    const px = cx + 16
     const pw = cw - 32
-    panel(cx + 16, y + 56, pw, 46, 23, LEVEL_COLOR[L.id])
-    plain(L.label, cx + 16 + pw / 2, y + 80, head(30), '#0b1a36')
-    const subFont = body(15, 500)
-    wrapLines(L.sub, cw - 32, subFont).slice(0, 2).forEach((line, k) => text(line, cx + cw / 2, y + 122 + k * 20, subFont, QUIET))
-    // Ready, or how to pick.
-    const status = x.kind === 'phone' ? (ready ? 'Ready ✓' : 'Picking on their phone…') : x.kind === 'local' ? (ready ? 'Ready ✓' : `◀ ▶ level · ${input.label('a')} ready`) : '◀ ▶ to change'
-    text(status, cx + cw / 2, y + 172, fitFont(body, 19, cw - 24, status), ready ? LIME : x.kind === 'phone' ? QUIET : GOLD)
+    panel(px, y + 66, pw, 54, 27, LEVEL_COLOR[lv.id])
+    plain(lv.label, cx + cw / 2, y + 95, fitFont(head, 32 * rs, pw - (ours ? 84 : 24), lv.label), NAVY)
+    if (ours) {
+      plain('‹', px + 24, y + 91, rubik(34, 800), NAVY)
+      plain('›', px + pw - 24, y + 91, rubik(34, 800), NAVY)
+      // A click or tap on either end changes it too (playing on this screen with a mouse or touch).
+      if (x.kind === 'tv') L.arrows.push({ d: -1, ...box(px, y + 66, 54, 54) }, { d: 1, ...box(px + pw - 54, y + 66, 54, 54) })
+    }
+    const sub = fitWrap((px) => rubik(px, 500), 18 * rs, cw - 28, 2, lv.sub)
+    sub.lines.forEach((l, k) => text(l, cx + cw / 2, y + 142 + k * Math.round(sub.size * 1.25), sub.font, QUIET))
+    // Status.
+    const status = !here ? 'Away' : solo ? (input.mode === 'mouse' || input.mode === 'touch' ? '‹ › to change' : '◀ ▶ to change') : ready ? '✓ Ready' : x.kind === 'phone' ? 'Picking on their phone' : `${input.label('a')} when ready`
+    const sy = y + ch - 54
+    panel(cx + 16, sy, cw - 32, 38, 19, ready && !solo ? LIME : 'rgba(255,255,255,0.1)')
+    const sFont = fitFont((px) => rubik(px, 700), 19 * rs, cw - 56, status)
+    if (ready && !solo) plain(status, cx + cw / 2, sy + 20, sFont, NAVY)
+    else text(status, cx + cw / 2, sy + 20, sFont, solo ? GOLD : QUIET)
     ctx.restore()
+    L.cards.push({ ...box(cx, y, cw, ch), name: x.name, level: lv.id, ready, status })
   })
-  // How it starts.
+
+  // How it starts: one gold button on the bottom edge (a press on A works too), with the line
+  // above it saying who we're waiting for. While the tips are up it fills as they're read.
   const early = solo || !state.tipsGame || state.lineupTime > TUNING.safetyMin
-  if (!solo) text(state.seats.some((x) => x.kind === 'phone') ? 'Pick your level on your phone, then tap I’m ready' : 'Everyone presses ' + input.label('a') + ' when ready', W / 2, 694, body(22, 500), INK)
-  if (early) {
-    if (input.mode === 'touch' || input.mode === 'mouse') {
-      panel(SAFETY_OK.x, SAFETY_OK.y - DY, SAFETY_OK.w, SAFETY_OK.h, 32, GOLD)
-      text(solo ? 'Start' : 'Start now', W / 2, SAFETY_OK.y - DY + SAFETY_OK.h / 2 + 1, body(26), '#0b1a36')
-    } else text(`${input.label('a')} to start${solo ? '' : ' now'}`, W / 2, solo ? 700 : 736, body(24), GOLD)
+  const pointer = input.mode === 'mouse' || input.mode === 'touch'
+  const label = solo ? 'Start' : 'Start now'
+  const key = pointer ? '' : input.label('a')
+  const bFont = rubik(26 * Math.min(ts(), 1.15), 800)
+  const kFont = rubik(20 * Math.min(ts(), 1.15), 800)
+  ctx.font = bFont
+  const lw = ctx.measureText(label).width
+  ctx.font = kFont
+  const kw = key ? ctx.measureText(key).width + 24 : 0
+  const bw = Math.round(Math.max(220, lw + kw + (key ? 14 : 0) + 64))
+  const bh = 64
+  const by = MIN_H - M - bh
+  Object.assign(SAFETY_OK, { x: Math.round(W / 2 - bw / 2), y: by + DY, w: bw, h: bh })
+  const bx = W / 2 - bw / 2
+  panel(bx, by, bw, bh, 32, early ? GOLD : 'rgba(255,210,63,0.35)')
+  if (!early) {
+    // Filling up while the tips can be read.
+    ctx.save()
+    ctx.beginPath()
+    ctx.roundRect(bx, by, bw, bh, 32)
+    ctx.clip()
+    ctx.fillStyle = GOLD
+    ctx.fillRect(bx, by, (bw * state.lineupTime) / TUNING.safetyMin, bh)
+    ctx.restore()
   }
+  let lx = W / 2 - (lw + kw + (key ? 14 : 0)) / 2
+  if (key) {
+    panel(lx, by + 15, kw, 34, 10, NAVY)
+    plain(key, lx + kw / 2, by + 33, kFont, GOLD)
+    lx += kw + 14
+  }
+  plain(label, lx, by + 33, bFont, NAVY, 'left')
+  L.start = { ...box(bx, by, bw, bh), ready: early, label: key ? `${key} ${label}` : label }
+  // Who we're waiting for, on a navy pill above the button.
+  const say = lineupSay(solo)
+  const sayFont = fitFont((px) => rubik(px, 700), 22 * Math.min(ts(), 1.25), W - 2 * M - 40, say)
+  ctx.font = sayFont
+  const sw = ctx.measureText(say).width + 40
+  const sh = 44
+  const syy = by - 14 - sh
+  panel(W / 2 - sw / 2, syy, sw, sh, 22, 'rgba(11,26,54,0.86)')
+  text(say, W / 2, syy + 23, sayFont, notReady().length || solo ? INK : LIME)
+  L.say = { ...box(W / 2 - sw / 2, syy, sw, sh), text: say }
+  ctx.restore()
+}
+/** A tip's icon: its glyph on a disc in its colour. */
+function tipIcon(kind, color, x, y, r) {
+  dot(x, y, r, color)
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.scale(r / 34, r / 34)
+  ctx.translate(-x, -y)
+  safetyIcon(kind, x, y)
   ctx.restore()
 }
 /** Simple glyphs for the tips: arms out, two hands on a phone, a smooth arc. */

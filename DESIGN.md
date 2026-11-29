@@ -26,11 +26,11 @@
 ## Fun targets
 - **Primary: Sensation.** Your real swing becomes the shot: how hard you swing is how far it goes, the club face you bring back to the ball is whether it flies straight. A crack, a chase cam and a big yardage counter.
 - **Secondary: Fellowship.** Pass-the-turn party play: everyone watches every shot, the map shows whose balls went where.
-- **Tertiary: Challenge.** The Target challenge: pick the club and the power for each green, hold your face square.
+- **Tertiary: Challenge.** The Target challenge: the game calls a green for every ball; judge the power for it and hold your face square.
 
 ## Core loop
 - **Moment-to-moment:** pick a club → aim → hold SET, swing → the ball flies (curve and distance from your swing) → the readout says why
-- **Round:** Practice: one shot each, round and round. Target challenge: 10 balls each, five greens worth ×1 to ×3
+- **Round:** Practice: one shot each, round and round. Target challenge: 10 balls each, a green called for every ball (five greens worth ×1 to ×3, double on the called one)
 - **Meta:** longest drive and best challenge per player; later, mini golf and courses
 
 ## The 8 formal elements
@@ -39,7 +39,7 @@
 | Players | 1–4, turn-based, one shared range |
 | Objectives | Practice: hit it far and straight. Targets: score the most points in 10 balls. Putting: hole it; the Putting challenge in the fewest putts over 9 holes |
 | Procedures | Club (7 clubs), aim (±30°), swing (phone motion, or the meter / flick fallbacks). Putting: the putter only, aim ±25° off the line to the cup, a putting stroke |
-| Rules | Distance = club × power (a full swing carries the club's distance, past full goes a little further and wilder). Start direction ≈ face, curve = face − path. Target points: where the ball first lands; ring points (30 / 20 / 10) × green multiplier (×1 at 60 yd to ×3 at 220 yd) |
+| Rules | Distance = club × power (a full swing carries the club's distance, past full goes a little further and wilder). Start direction ≈ face, curve = face − path. Target points: where the ball first lands; ring points (30 / 20 / 10) × green multiplier (×1 at 60 yd to ×3 at 220 yd), × 2 more on the green called for that ball (see [The Target challenge](#the-target-challenge)) |
 | Resources | Target challenge: 10 balls. Putting challenge: up to 4 putts a hole (then picked up, scoring 5); inside 3 ft it's a gimme (in, one more putt; 5 ft on Easy, none on Pro) |
 | Conflict | Your own swing: power vs. control. Far greens score more but need a long club and a square face |
 | Boundaries | One range, 300 yards, fairway fanning out with rough at the sides. The putting green just in front of the tee: 21 × 18 m, sloped, with a fringe. The course: its own coast, hills and valleys south of the range, about 550 × 450 m |
@@ -128,6 +128,31 @@ stateDiagram-v2
     NextHole --> Results: after hole 9
 ```
 
+## The Target challenge
+Ten balls each at the range's five ringed greens (60, 95, 135, 175 and 220 yd, worth ×1 to ×3). Since 0.17.0 **the game calls a green for every ball**, so each one is a small challenge (pick the club, judge the power, hold the face square) instead of everyone blasting at the far green.
+
+- **The called order** (`calledOrder()` in `src/targets.js`): each green twice in the ten balls, shuffled from a seed drawn when the game starts, never the same green twice running and never three short (60, 95) or three long (175, 220) in a row. Every player in a game gets the same order, ball for ball, so it's fair; the next game gets a new one. `state.called` holds it.
+- **Before each ball** the game aims at the called green and picks the shortest club that reaches it with a full swing (`clubFor(yards + 5)`); the player can still change both. It shows on the TV as a gold beam and a pulsing ring over that green and a glow on its flag (`scenery.js`), a gold tag over its flag (*135 yd ×2*), *Go for the 135 yd · ×2* on the hole card and a gold ring round its dot on the shot map; on the phone whose shot it is, *Go for the 135 yd · ×2 green!* before the how-to, and on everyone else's after the ball count (`party.public.called`, `party.public.ballsLeft`).
+- **Scoring** (`scoreLanding(p, T, called)`): where the ball first lands. On the called green: its ring's points × the green's multiplier × `TUNING.targets.calledBonus` (2), and the ribbon says *Called it! +120*. On another green: its points without the bonus (*Wrong green +45*, *The 95 yd, not the 175*), so a near miss isn't zero. Off every green: nothing, and how far it was from the target.
+- **Results:** ranked totals, and how many of the ten landed on the called green (*7/10 called*). Bests are saved per name in `calledBest`: they score differently from the free-for-all before 0.17.0, whose bests stay in `targetsBest` and aren't shown.
+
+```mermaid
+flowchart LR
+    start[Game starts] --> order["calledOrder(seed): each green twice"]
+    order --> ball[Ball n: the green called for it]
+    ball --> setup[Aim and club picked for it; beam, tag, map ring, phone]
+    setup --> swing[Swing]
+    swing --> land{Where it lands}
+    land -->|the called green| called["rings × green × 2: Called it!"]
+    land -->|another green| other["rings × green: Wrong green"]
+    land -->|no green| miss[Missed: 0]
+    called --> next{Balls left?}
+    other --> next
+    miss --> next
+    next -->|yes, whoever has hit fewest| ball
+    next -->|no| results["Results: totals, n/10 called, calledBest"]
+```
+
 ## Controls
 | Input | Action |
 |---|---|
@@ -212,7 +237,7 @@ flowchart LR
 - **Settings** match the clubhouse rail: a column of rounded navy tiles (gold when selected), each with an icon and its value drawn as what it is (volume as a level bar, on/off as a switch, choices as ‹ value ›), a cream card beside the list saying what the selected setting does, and the button prompts along the bottom. Over the crew from the title, over the course when paused. The runtime menu still handles input; `drawSettings()` only draws it.
 - **Choosing a game** (0.9.0): nobody is thrown straight onto the range. Once everyone has joined (Start in the lobby), or for *Play on this screen*, the TV asks **What are we playing?** on the clubhouse rail (Driving range, Target challenge, Putting practice, Putting challenge, The course, Back; the card says what each is), and every phone shows the same as big cards, each with an icon and a line about it (`sub` and `icon` on the menu items, sent by `phone-menus.js`). Any phone, or the TV, picks; the last game played is highlighted. *Choose a game* in the pause menu and on the results brings it back, keeping the party. It replaced the title's Mode tile and the pause menu's mode switches.
 - **The HUD** (0.9.1, reworked in 0.14.0 toward party golf games like Super Battle Golf) keeps to the corners and the scene, and leaves the middle of the screen to the golf. Everything here is drawn by `drawHud()` and recorded in `window.__game.hud` for the tests.
-  - **Top left, the hole card**, only when there's something to count: the hole, par and stroke on the course; the hole and putt in the Putting challenge; the ball in the Target challenge (the ball in the air counts until it's scored). A navy card with the number in a gold disc. None on the range or the practice green.
+  - **Top left, the hole card**, only when there's something to count: the hole, par and stroke on the course; the hole and putt in the Putting challenge; the ball in the Target challenge (the ball in the air counts until it's scored), with the called green under it (*Go for the 135 yd · ×2*). A navy card with the number in a gold disc. None on the range or the practice green.
   - **Top middle, the players' chips**, only with two or more players: a chip per player (their colour, initial, name and score), the one up raised and ringed in gold. Points just won in the Target challenge pop up in lime beside their chip. While the ball flies, the yardage sits under the chips.
   - **Bottom right, the shot panel**: the club's short name in a cream square, its name, how far it carries in gold (on the green: the putter, and the feet and slope), the bag as pips (the club in hand gold), the aim when it's off the line, and the **power arc**: a half ring that fills with the phone's live backswing (or the meter's power), lime at full, pink past it, a white tick at full and, putting with the help, a lime tick at the pace mark. It's on the right because the golfer stands on the left. With a mouse or touch it sits above the touch buttons.
   - **In the scene:** a name tag in the player's colour over the golfer's head (`view.headOf()`), and the distance over the flag (`view.flagTop()`): yards on the course, feet on the green, riding the top edge when the flag's top is off screen.
@@ -286,7 +311,7 @@ Club swish, impact crack (brighter and with a chime for a pure full strike), bal
 **v1 (this version): the driving range**
 - Phone swing reader (club speed, face, path, tempo), phone screen with clubs, aim, SET and a touch pad
 - 3D range, a cartoon golfer that follows your swing, ball flight with curve, bounce and roll, chase camera
-- Practice with a full shot readout and a shot map; Target challenge (10 balls each, five greens)
+- Practice with a full shot readout and a shot map; Target challenge (10 balls each, a green called for every ball)
 - The putting green: putting practice and a 9-hole Putting challenge, with slopes, break, lip-outs and a putting stroke on the phone
 - The course: three holes (par 11), farthest from the pin plays next
 - 1–4 seats, meter and flick fallbacks, settings for swing power, straight-shot help, golfer hand, flip hook/slice
@@ -328,11 +353,11 @@ Club swish, impact crack (brighter and with a chime for a pure full strike), bal
 - `swing.test.mjs`: the swing reader against a simulated golfer (`swing-sim.mjs`): square, open, closed, path, left-handed, a twisted grip, 60 Hz, a gyro that tops out, letting go early, a waggle; a putting stroke with the putting settings (speed, square and open face, longer is faster), which the full swing's settings ignore.
 - `putting.test.mjs`: the green: a putt rolls as far as its speed says, drops at the right pace, hops the cup when too firm, lips out off the edge, breaks downhill, comes up short uphill, dies in the fringe; every challenge hole can be holed, and the help's read holes each one; the help aims uphill on a side slope; a firm putt into the side of the cup drops; a ball dying beside the rim is drawn in; practice putts cycle short, middling, long; the backstroke sets the distance in proportion, the bar scaled to the putt (halfway back is the cup, 2° costs under a foot on a 3-footer), a gentle through-stroke comes up softer; help; describing a miss; fewest putts ranks first.
 - `levels.test.mjs`: three levels with Normal the default and unchanged from before levels; an unknown level plays as Normal; the same swing goes further on Easy and shorter on Pro; an open face is straightened most on Easy and not at all on Pro; Pro has no putt read; a putt dying beside the cup is pulled in from further away on Easy and never on Pro; a firm putt drops on Easy but needs a softer touch on Pro; the read holes every challenge hole at every level; the meter's pace and sweet spot; the gimme at each level.
-- `shot.test.mjs`: distances per club, half swings, curves, aim, shot names, power settings, help, overswing, target scoring; a drive hops twice and trickles out rather than stopping dead.
+- `shot.test.mjs`: distances per club, half swings, curves, aim, shot names, power settings, help, overswing, target scoring, called targets (the bonus on the called green, another green without it, a miss's distance from the target; 500 seeds of the called order: every green twice, no repeats, no three short or long in a row, the same seed the same order); a drive hops twice and trickles out rather than stopping dead.
 - `course.test.mjs`: the course (three holes, par 11, on their own ground off the range, each tee on the flat and each pin on its own raised green; every trap lies as sand or water; the sea runs down the right of the first and the bay crosses the second; each hole played with the clubs the game picks: the drive round the first's bend, the carry over the bay and a half swing that splashes, the lay-up and the pitch over the pond; sand stops a ball within a few metres; a round scored over its holes and read against par); a ball onto the hills settles within a few seconds; the hole (par 4, about 290 yards, the pin on a raised green); a good drive finds the fairway and the picked club reaches the green; a slow ball over the cup drops in, a fast one doesn't; farthest plays next (tee in seat order, holed-out and disconnected players skipped); score names and the scoreboard; the club for a distance.
-- `phone.test.mjs`: the real phone page with faked sensors: SET and swing sends the shot, live angle, clubs and aim, the touch pad, someone else's turn.
+- `phone.test.mjs`: the real phone page with faked sensors: SET and swing sends the shot, live angle, clubs and aim, the touch pad, someone else's turn, the called green in the Target challenge.
 - `terrain.test.mjs`: the range is flat (apart from the course's greens), hills left, sea right and past the end; a big slice splashes and stays in the sea, a hook lands on the hillside, a straight drive stays dry.
-- `tv.test.mjs`: the TV with fake phones: each player gets a different golfer (a latecomer the next one), a 7-iron goes 155, an open face curves right, turns and out-of-turn shots, a full Target challenge.
+- `tv.test.mjs`: the TV with fake phones: each player gets a different golfer (a latecomer the next one), a 7-iron goes 155, an open face curves right, turns and out-of-turn shots, a full called Target challenge with two players (the same greens in the same order for both, every ball aimed and clubbed for its green, the beam, hole card, map ring and phone line on the called green, *Called it!* on every ball, bests in `calledBest` with the old `targetsBest` untouched).
 - `phone.test.mjs` also checks the phone shows which golfer you are, in their colour; the Line-up (pick a level and its line follows, everyone else's picks as chips, outfit and Swing taps sent, I'm ready sends `{ ready, safe }` and turns to Ready ✓ while you can still change your mind, it goes when the game starts, the tips on a party's first game); and a phone that missed the tips gets them before its first swing, with SET covered until I'm ready.
 - `lighting.test.mjs`: the sky light has the photo's sun taken out and leaves the open sky as it was.
 - `reactions.test.mjs`: the beans' reactions by numbers: never below the ground, every one starts and ends at rest, no frame jumps (at 120 frames a second), a cheer crouches before it leaves the ground, stretches going up and squashes on landing, the hops reach their height on a symmetric arc and the cheer spins right round.
@@ -351,6 +376,7 @@ Club swish, impact crack (brighter and with a chime for a pure full strike), bal
 The game started in the `my-pushplay-games` workshop and was moved into its own repo with its history. That repo is now `Visual-Zone-Development/big-swing-golf` (called `seaside-swing` until 0.10.1), and the launcher follows it.
 
 ## Changelog
+- 0.17.0: **The Target challenge calls your target.** Every ball, the game calls one of the five greens (each twice in ten balls, a mixed order that's the same for everyone), aims at it and picks the club; a gold beam and ring mark it on the range, a tag over its flag and a ring on the shot map say which, and the phone says *Go for the 135 yd green!*. Landing on it scores double (*Called it!*); another green still scores, without the bonus (*Wrong green*). Results count how many landed on the called green. Bests start afresh for the new scoring (the old free-for-all bests are kept in the save, not shown). **A clearer Line-up**: the safety tips as three cream cards the first time in a party and three slim reminders after; a card per player with their level, a ✓ Ready bar and a lime ring; one line saying who it's waiting for; and one gold Start button that fills while the tips are read and never covers anything (it used to cover the instruction). Playing on this screen with a mouse or touch, the level pill's ‹ › change it.
 - 0.16.0: **Your phone remote follows you into the game.** The runtime files are on kit v24: a phone that is already the launcher's remote joins the party without a second room code, and goes back to being the remote when you quit. The phone pad can use the kit's shared controller layouts.
 - 0.15.0: **Difficulty for each player: Easy, Normal or Pro.** Pick it in the new **Line-up** before every game: everyone's card on the TV shows their level and whether they're ready, and each phone picks its level, outfit and swing there, sees everyone else's picks, and taps I'm ready. The safety tips are part of it on a party's first game (it replaces the safety screen). Controllers and play on this screen use ◀ ▶. The pause menu also changes it for whoever is up. It's remembered by name. Easy needs a gentler swing, straightens shots more, has a slower meter with a wider sweet spot, a cup that catches firmer putts and pulls in near misses, and 5 ft gimmes. Pro needs a bigger swing, gives no straight-shot help and no putt read, has a faster meter with a narrower sweet spot, a cup that only takes gentle putts, and no gimmes. Normal plays as before. It replaces the *Swing power needed* and *Straight shot help* settings, which were for the whole machine: anyone who had changed them starts on Normal. The TV shows *Easy* or *Pro* on the player's name tag over the golfer and on the results card.
 - 0.14.0: **Quit on the title**: inside the launcher the title rail ends with *Quit to library*. **Graphics High by default** wherever there's a GPU, at the screen's own sharpness (it was 1422 × 800 stretched to the TV); *Auto* is gone, because it dropped to light mode for good after a moment of slow frames, which is when the game looked cheapest. **Real clubs**: a chunky toy club per kind in the player's colour (driver and 3 wood, irons, wedges, putter) instead of one grey stick. **Bent arms**: the golfer holds the grip close in front with the elbows bent, instead of arms stretched thin and straight out to it. **A new HUD**, closer to party golf games: the players' chips along the top (the one up raised), a hole card top left, the shot panel bottom right with a power arc that fills with your backswing, the how-to in a card above it (no longer along the bottom), results on a ribbon that bounces in, and points popping onto your chip. **Pause on the clubhouse rail**, like the title, with the scores so far and the course blurred behind. New cover and hero.

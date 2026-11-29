@@ -33,7 +33,7 @@ import { readPhoneSwing, settle, strike, strokePower } from './shot.js'
 import { fairwayHalf, groundHeight, lieAt } from './terrain.js'
 import { clubFor, COURSE, courseStandings, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, scoreName, toPar, yardsToPin } from './course.js'
 import { greenReach } from './green.js'
-import { scoreLanding, standings } from './targets.js'
+import { calledOrder, scoreLanding, standings } from './targets.js'
 import { LEVEL_OPTIONS, levelId, LEVELS, levelOf } from './levels.js'
 import { bearing, describePutt, FT, GREEN, holeAt, planPutt, practicePutt, previewPutt, puttHeight, puttSpeed, puttStandings, puttStroke, readPutt, rollPutt, settlePutt, startLine } from './putting.js'
 
@@ -106,6 +106,9 @@ const sfx = createSfx(audio)
 const save = createSave(ID, 1, { longest: {}, targetsBest: {}, shots: 0, puttBest: {}, longestPutt: {}, courseBest: {}, roundBest: {} })
 save.data.puttBest ??= {} // saves from before the putting green
 save.data.longestPutt ??= {}
+// Called targets (0.17.0) score differently from the free-for-all before them, so their bests are
+// their own; targetsBest keeps the old free-for-all bests untouched.
+save.data.calledBest ??= {}
 save.data.outfits ??= {} // player name → { hat, top, acc }
 save.data.hands ??= {} // player name → 'R' | 'L', picked on the phone
 save.data.levels ??= {} // player name → 'easy' | 'normal' | 'pro' (levels.js)
@@ -134,13 +137,14 @@ const state = {
   banner: null, // { text, sub, color, t }
   resultTime: 0,
   lit: -1, // the green that was just hit
+  called: [], // Target challenge: the green called for each ball (calledOrder), the same for everyone
   recent: [], // the session's shots for the map: { x, z, color }
   safe: new Set(), // phones that have read the safety tips this party
   ready: new Set(), // seats that said I'm ready in this game's Line-up
   tipsGame: false, // this Line-up shows the safety tips (someone hasn't read them yet this party)
   lineupTime: 0
 }
-window.__game = { state, TUNING, party, settings, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout } }
+window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout } }
 const debug = new URLSearchParams(location.search).has('debug')
 
 const MODES = [
@@ -187,7 +191,7 @@ const wardrobeMenu = createMenu(
 /** What a mode is, in a line, for the picker's tiles on the phones. */
 const MODE_SHORT = {
   practice: 'Hit away and see every number',
-  targets: 'Ten balls at five ringed greens',
+  targets: 'Ten balls, each at the green we call',
   putting: 'A fresh putt every turn',
   putts: 'Nine holes on the green, fewest putts',
   course: `${HOLES.length} holes by the sea, par ${COURSE.par}`
@@ -388,6 +392,12 @@ function toHole(s) {
   s.done = false
 }
 const ballsLeft = (s) => TUNING.targets.balls - s.shots.length
+/** Target challenge: the index of the green called for this seat's next ball (-1 when none is left). */
+const calledFor = (s) => (isTargets() && s ? (state.called[s.shots.length] ?? -1) : -1)
+/** …and that green ({ yards, side, color, mult }), or null. */
+const calledGreen = (s) => TUNING.targets.greens[calledFor(s)] ?? null
+/** How the called target reads: '135 yd · ×2'. */
+const calledText = (g) => `${g.yards} yd · ×${g.mult}`
 
 party.on('join', (p) => {
   sfx.join()
@@ -461,6 +471,7 @@ function newGame() {
     s.ball = s.cup = null
   }
   state.hole = 0
+  state.called = isTargets() ? calledOrder((Math.random() * 2 ** 32) >>> 0) : []
   if (isPutts()) state.seats.forEach(toHole)
   if (isCourse()) state.seats.forEach(toTee)
   state.turn = 0
@@ -511,7 +522,12 @@ function startTurn() {
   state.lit = -1
   state.swingPose = 0
   if (isPutting()) setupPutt(s)
-  else if (isCourse() && s) {
+  else if (isTargets() && s && calledGreen(s)) {
+    // The called target: aimed at it, with a club that gets there inside a full swing.
+    const g = calledGreen(s)
+    s.aim = (Math.atan2(g.side, g.yards) * 180) / Math.PI
+    s.club = clubFor(g.yards + 5, CLUBS)
+  } else if (isCourse() && s) {
     // A full shot on the course: aimed at the pin, with the club that gets there.
     s.aim = 0
     // From sand the clubs go two-thirds as far, so it takes more club (or the wedge, if it reaches).
@@ -645,8 +661,8 @@ function gameOver() {
     }
   } else for (const r of standings(state.seats)) {
     const s = state.seats.find((x) => x.id === r.id)
-    if (r.total > (save.data.targetsBest[s.name] ?? -1)) {
-      save.data.targetsBest[s.name] = r.total
+    if (r.total > (save.data.calledBest[s.name] ?? -1)) {
+      save.data.calledBest[s.name] = r.total
       s.newBest = true
     }
   }
@@ -832,8 +848,10 @@ function flightUpdate(dt) {
     else sfx.land(fl.rough)
     view.land(fl.carry)
     if (isTargets()) {
-      const sc = scoreLanding(fl.carry)
+      const called = calledFor(sh.seat)
+      const sc = scoreLanding(fl.carry, TUNING.targets, called)
       sh.score = sc
+      sh.called = called
       if (sc.points) {
         state.lit = sc.green
         sfx.target(sc.ring)
@@ -841,11 +859,14 @@ function flightUpdate(dt) {
         view.burst(fl.carry, [TUNING.targets.greens[sc.green].color, GOLD, '#ffffff', TEAL], sc.ring === 0 ? 120 : 60)
         view.bump(sc.ring === 0 ? 0.8 : 0.4)
         buzz(sh.seat, sc.ring === 0 ? 220 : 100)
-        state.banner = { text: `+${sc.points}`, sub: sc.name, color: GOLD, t: 0, points: sc.points }
+        const hit = TUNING.targets.greens[sc.green]
+        state.banner = sc.called || called < 0
+          ? { text: called < 0 ? `+${sc.points}` : `Called it! +${sc.points}`, sub: sc.name, color: GOLD, t: 0, points: sc.points }
+          : { text: `Wrong green +${sc.points}`, sub: `The ${hit.yards} yd, not the ${TUNING.targets.greens[called].yards}`, color: TEAL, t: 0, points: sc.points }
       } else {
         sfx.miss()
         view.react(sh.seat.look, 'sad')
-        state.banner = { text: 'Missed', sub: `${sc.miss} yd from a green`, color: QUIET, t: 0 }
+        state.banner = { text: 'Missed', sub: `${sc.miss} yd from the ${called < 0 ? 'nearest green' : 'target'}`, color: QUIET, t: 0 }
       }
     }
   }
@@ -955,7 +976,7 @@ function finishShot() {
   view.mark(r.flight.rest, s.color)
   state.recent.push({ x: r.flight.rest.x, z: r.flight.rest.z, color: s.color })
   if (state.recent.length > 40) state.recent.shift()
-  const rec = { carry: r.carry, total: r.total, offline: r.offline, shape: r.shape, club: sh.club.short, points: sh.score?.points ?? 0 }
+  const rec = { carry: r.carry, total: r.total, offline: r.offline, shape: r.shape, club: sh.club.short, points: sh.score?.points ?? 0, target: sh.called ?? -1, called: Boolean(sh.score?.called) }
   s.shots.push(rec)
   if (!isTargets()) {
     // Practice: a long-drive record per player name, and a name for the shot.
@@ -1254,7 +1275,10 @@ function publish() {
   else if (state.screen === 'gameover') phoneMenus.publish(overMenu, isCourse() ? 'Round over' : 'Challenge over')
   else if (state.screen === 'pick') phoneMenus.publish(pickMenu, 'What are we playing?')
   else phoneMenus.publish(null)
-  party.public.ballsLeft = isTargets() && s ? `${s.name}: ball ${Math.min(TUNING.targets.balls, s.shots.length + 1)} of ${TUNING.targets.balls}` : isPutts() && s ? `Hole ${state.hole + 1} of ${PT.holes} · ${s.name} is away` : isCourse() && s?.ball ? `Hole ${state.hole + 1} of ${HOLES.length} · ${hole().name} · par ${hole().par} · ${s.name} is away, ${Math.round(yardsToPin(s.ball, s.cup))} yd out` : ''
+  // Target challenge: the green called for this ball, for every phone.
+  const cg = calledGreen(s)
+  party.public.called = cg ? { yards: cg.yards, mult: cg.mult, color: cg.color, text: `Go for the ${calledText(cg)} green` } : null
+  party.public.ballsLeft = isTargets() && s ? `${s.name}: ball ${Math.min(TUNING.targets.balls, s.shots.length + 1)} of ${TUNING.targets.balls}${cg ? ` · the ${calledText(cg)}` : ''}` : isPutts() && s ? `Hole ${state.hole + 1} of ${PT.holes} · ${s.name} is away` : isCourse() && s?.ball ? `Hole ${state.hole + 1} of ${HOLES.length} · ${hole().name} · par ${hole().par} · ${s.name} is away, ${Math.round(yardsToPin(s.ball, s.cup))} yd out` : ''
   // Every phone gets its own view, seated or not (a phone that joins mid-game sees it at once).
   for (const p of party.players) {
     if (p.kind !== 'phone') continue
@@ -1337,6 +1361,7 @@ function draw(dt) {
     swing: inGame ? state.swingPose : 0,
     hand: s?.hand ?? settings.data.hand,
     lit: state.lit,
+    called: inGame && isTargets() && (state.phase === 'aim' || state.phase === 'meter' || state.phase === 'flight') ? calledFor(s) : -1,
     targets: !(inGame && isCourse()),
     dt,
     reducedShake: settings.data.reducedShake
@@ -1523,7 +1548,7 @@ const TITLE_CARD = {
 }
 const MODE_TEXT = {
   practice: 'Hit as many as you like and see every number: carry, curve, club speed, tempo.',
-  targets: 'Ten balls each at five ringed greens. Further greens are worth more.',
+  targets: 'Ten balls each. Every ball, we call a green: land on it for double points. Further greens are worth more.',
   putting: 'A fresh putt every turn, short, middling and long. The help reads the break.',
   putts: 'Nine holes, fewest putts wins. Whoever is farthest from the cup putts next.',
   course: `${HOLES.length} holes by the sea, par ${COURSE.par}: ${HOLES.map((h) => h.name).join(', ')}. Everyone tees off, then whoever is farthest from the pin plays next. Fewest strokes wins.`
@@ -2056,6 +2081,7 @@ function drawHud(s) {
     clubCard(s)
     nameTag(s)
     pinTag(s)
+    targetTag(s)
   }
   const pointer = input.mode === 'mouse' || input.mode === 'touch'
   // Pause: a button for mouse and touch; controllers and keys have Start / Esc.
@@ -2087,7 +2113,8 @@ function drawHud(s) {
   ctx.restore()
   // The moment: one ribbon, said once, that bounces in and fades.
   if (state.banner) drawBanner(state.banner)
-  if (state.mode === 'practice' && state.recent.length && state.phase !== 'flight') drawMap()
+  // The shot map: practice once there are shots on it; the Target challenge always (the called green is ringed on it).
+  if (((state.mode === 'practice' && state.recent.length) || isTargets()) && state.phase !== 'flight') drawMap()
   if (isCourse() && state.phase !== 'flight') drawHoleMap(s)
   // Join with code: top right (the bottom left is the club card's).
   drawJoinBadge(ctx, party, W - 210 - (pointer ? 104 : 32), 32)
@@ -2219,7 +2246,9 @@ function holeBadge(s) {
   else if (isTargets()) {
     // The ball being played counts from the address until it's scored (finishShot records it).
     const ball = Math.min(TUNING.targets.balls, s.shots.length + (state.phase === 'aim' || state.phase === 'meter' || state.phase === 'flight' ? 1 : 0))
-    ;[num, title, sub] = [String(ball), `Ball ${ball} of ${TUNING.targets.balls}`, 'Target challenge']
+    const g = state.phase === 'result' ? null : calledGreen(s)
+    ;[num, title, sub] = [String(ball), `Ball ${ball} of ${TUNING.targets.balls}`, g ? `Go for the ${calledText(g)}` : 'Target challenge']
+    hud.called = g ? calledText(g) : null
   } else return
   hud.badge = title
   // A navy card: the num in a gold disc, the title, and the line under it.
@@ -2359,6 +2388,38 @@ function nameTag(s) {
 }
 
 /** Over the flag: how far it is (yards on the course, feet on the green). */
+/**
+ * Target challenge: over the called green's flag, a gold tag with its distance and multiplier
+ * (riding the top edge when the flag's top is off screen), so it's clear which one to go for.
+ */
+function targetTag(s) {
+  const g = calledGreen(s)
+  if (!g) return
+  const p = view.targetTop(calledFor(s))
+  if (!p || p.x < 60 || p.x > W - 60 || p.y > H - 80) return
+  const words = `${g.yards} yd`
+  const mult = `×${g.mult}`
+  hud.targetTag = `${words} ${mult}`
+  const rs = Math.min(ts(), 1.2)
+  const font = lilita(26 * rs)
+  const mFont = rubik(18 * rs, 800)
+  ctx.font = font
+  const ww = ctx.measureText(words).width
+  ctx.font = mFont
+  const mw = ctx.measureText(mult).width + 16
+  const w = ww + mw + 36
+  const y = Math.max(12, p.y - 50)
+  panel(p.x - w / 2, y, w, 40, 14, GOLD)
+  ctx.fillStyle = GOLD
+  ctx.beginPath()
+  ctx.moveTo(p.x - 9, y + 40)
+  ctx.lineTo(p.x + 9, y + 40)
+  ctx.lineTo(p.x, y + 51)
+  ctx.fill()
+  plain(words, p.x - w / 2 + 14 + ww / 2, y + 22, font, NAVY)
+  panel(p.x + w / 2 - 12 - mw, y + 8, mw, 24, 12, NAVY)
+  plain(mult, p.x + w / 2 - 12 - mw / 2, y + 21, mFont, g.color)
+}
 function pinTag(s) {
   if (!s.ball || !s.cup) return
   const p = view.flagTop()
@@ -2858,6 +2919,16 @@ function drawMap() {
     ctx.fillText(String(yd), x + 2, sy(yd * YD) - 7)
   }
   for (const g of TUNING.targets.greens) dot(sx(g.side * YD), sy(g.yards * YD), 5, g.color)
+  // The called target: a gold ring round its dot.
+  const cg = state.phase === 'aim' || state.phase === 'meter' || state.phase === 'flight' ? calledGreen(seat()) : null
+  if (cg) {
+    ctx.strokeStyle = GOLD
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(sx(cg.side * YD), sy(cg.yards * YD), 10, 0, Math.PI * 2)
+    ctx.stroke()
+    hud.mapCalled = TUNING.targets.greens.indexOf(cg)
+  }
   state.recent.forEach((p, i) => {
     // Kept inside the map: a ball far off to the side (in the sea) sits on its edge.
     const px = clamp(sx(p.x), x + 6, x + w - 6)
@@ -3008,7 +3079,7 @@ function drawResults() {
     title = 'Target challenge'
     rows = standings(state.seats).map((r) => {
       const s = seat(r)
-      return { s, total: r.total, detail: `${s.shots.filter((x) => x.points).length}/${s.shots.length} on target` }
+      return { s, total: r.total, detail: `${s.shots.filter((x) => x.called).length}/${s.shots.length} called` }
     })
   }
   const L = resultsLayout(rows.length)

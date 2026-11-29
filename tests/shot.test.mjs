@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CLUBS, TUNING, YD } from '../src/tuning.js'
 import { readPhoneSwing, settle, shapeName, strike, strokePower } from '../src/shot.js'
-import { scoreLanding, standings } from '../src/targets.js'
+import { calledOrder, fairOrder, scoreLanding, standings } from '../src/targets.js'
 
 const club = (id) => CLUBS.find((c) => c.id === id)
 const square = { power: 1, face: 0, path: 0 }
@@ -120,6 +120,47 @@ test('target challenge: a bullseye on a far green scores more than one on a near
   const miss = scoreLanding({ x: 40 * YD, z: 150 * YD })
   assert.equal(miss.points, 0)
   assert.equal(miss.green, -1)
+})
+
+test('called targets: landing on the called green scores its rings with the bonus', () => {
+  const T = TUNING.targets
+  const g = T.greens[2] // 135 yd, ×2
+  const sc = scoreLanding({ x: g.side * YD, z: g.yards * YD }, T, 2)
+  assert.equal(sc.called, true)
+  assert.equal(sc.green, 2)
+  assert.equal(sc.points, Math.round(30 * g.mult * T.calledBonus)) // a bullseye: 30 × 2 × 2 = 120
+  assert.equal(scoreLanding({ x: g.side * YD, z: (g.yards + 5) * YD }, T, 2).points, Math.round(20 * g.mult * T.calledBonus))
+})
+
+test('called targets: another green still scores, without the bonus, so a near miss isn’t zero', () => {
+  const T = TUNING.targets
+  const g = T.greens[1] // 95 yd, ×1.5, but the 175 is called
+  const sc = scoreLanding({ x: g.side * YD, z: g.yards * YD }, T, 3)
+  assert.equal(sc.called, false)
+  assert.equal(sc.green, 1)
+  assert.equal(sc.points, Math.round(30 * g.mult)) // 45, no bonus
+  // A miss scores nothing, and says how far it was from the called green.
+  const miss = scoreLanding({ x: T.greens[3].side * YD, z: (T.greens[3].yards - 25) * YD }, T, 3)
+  assert.equal(miss.points, 0)
+  assert.equal(miss.miss, 25)
+})
+
+test('the called order covers every green twice in ten balls, never the same green twice running nor three short or long in a row, and a seed always gives the same order', () => {
+  const band = (i) => (i <= 1 ? 'short' : i >= 3 ? 'long' : 'middle')
+  for (let seed = 1; seed <= 500; seed++) {
+    const order = calledOrder(seed, 10, 5)
+    assert.equal(order.length, 10)
+    for (let g = 0; g < 5; g++) assert.equal(order.filter((x) => x === g).length, 2, `seed ${seed}: ${order}`)
+    for (let i = 1; i < 10; i++) assert.notEqual(order[i], order[i - 1], `seed ${seed}: ${order}`)
+    for (let i = 2; i < 10; i++) {
+      const b = band(order[i])
+      assert.ok(b === 'middle' || b !== band(order[i - 1]) || b !== band(order[i - 2]), `seed ${seed}: three ${b} in a row: ${order}`)
+    }
+    assert.deepEqual(calledOrder(seed, 10, 5), order)
+  }
+  assert.notDeepEqual(calledOrder(1), calledOrder(2), 'different games get different orders')
+  assert.equal(fairOrder([0, 0, 1, 2, 3, 4, 1, 2, 3, 4], 5), false)
+  assert.equal(fairOrder([3, 4, 3, 0, 1, 2, 0, 4, 1, 2], 5), false, 'three long in a row')
 })
 
 test('the scoreboard ranks players by their total', () => {

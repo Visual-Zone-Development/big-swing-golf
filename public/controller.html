@@ -963,9 +963,10 @@
           : mineNow && putting
             ? `${mine.putt ? mine.putt + '. ' : ''}${touch ? 'Aim, then pull down on the pad and flick up: a longer flick rolls further.' : mine.puttMark ? 'Hold SET, take it back to the white mark on the bar, then stroke through. The aim already allows for the slope.' : 'Grip it like a putter, screen up at you, top toward the ball. Hold SET: the further back, the further it rolls. Then stroke through.'}`
             : mineNow
-            ? touch
-              ? 'Pick a club and aim, then pull down on the pad and flick up.'
-              : 'Grip it like a club: screen up at you, top toward the ball. Hold SET, take it back to fill the bar, then swing through.'
+            ? (pub.called ? `${pub.called.text}! ` : '') +
+              (touch
+                ? 'Pick a club and aim, then pull down on the pad and flick up.'
+                : 'Grip it like a club: screen up at you, top toward the ball. Hold SET, take it back to fill the bar, then swing through.')
             : pub.ballsLeft
               ? pub.ballsLeft
               : 'Look at the TV.'

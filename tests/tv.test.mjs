@@ -353,34 +353,61 @@ test('turns pass between phones, and a shot out of turn is ignored', async () =>
   await t.page.close()
 })
 
-test('the Target challenge gives each player ten balls, then ranks them', async () => {
+test('the Target challenge calls a green for every ball: the game picks the club and aims at it, the TV and phones show it, and landing on it scores double', async () => {
   const t = await tv()
   await chooseMode(t, 1)
-  await startParty(t, [['p1', 'Ada']])
+  // An old free-for-all best stays as it was: called targets keep their own bests.
+  await t.page.evaluate(() => (window.__game.save.data.targetsBest.Ada = 999))
+  await startParty(t, [['p1', 'Ada'], ['p2', 'Bo']])
   assert.equal(await t.state(() => window.__game.state.mode), 'targets')
-  // Aim at the 135-yard green with a 7 iron (135 / 155 = 87% power, an 87% backswing): bullseyes.
-  t.say('p1', { club: 3 })
-  await t.page.waitForFunction(() => window.__game.state.seats[0].club === 3)
-  await t.page.evaluate(() => (window.__game.state.seats[0].aim = (Math.atan2(-6, 135) * 180) / Math.PI))
-  for (let i = 0; i < 10; i++) {
-    await t.page.waitForFunction(() => window.__game.state.phase === 'aim' || window.__game.state.screen === 'gameover')
-    t.say('p1', { shot: { ...SQUARE, back: Math.round(200 * 0.87) } })
+  const order = await t.state(() => window.__game.state.called)
+  assert.equal(order.length, 10)
+  assert.deepEqual([...new Set(order)].sort(), [0, 1, 2, 3, 4], 'every green is called')
+  const seen = { p1: [], p2: [] }
+  for (let i = 0; i < 20; i++) {
+    await t.page.waitForFunction(() => window.__game.state.phase === 'aim')
+    // What's called, everywhere: the scene's beacon, the hole card, the map, every phone.
+    const at = await t.state(() => {
+      const g = window.__game
+      const s = g.state.seats[g.state.turn]
+      const green = g.TUNING.targets.greens[g.state.called[s.shots.length]]
+      return { id: s.id, green, ball: s.shots.length, club: g.CLUBS[s.club], aim: s.aim, called: g.party.public.called, line: g.party.public.ballsLeft, hud: g.hud, beacon: g.view.beaconOn() }
+    })
+    seen[at.id][at.ball] = at.green.yards
+    assert.equal(at.called.text, `Go for the ${at.green.yards} yd · ×${at.green.mult} green`)
+    assert.ok(at.line.endsWith(`the ${at.green.yards} yd · ×${at.green.mult}`), at.line)
+    assert.equal(at.hud.called, `${at.green.yards} yd · ×${at.green.mult}`)
+    assert.equal(at.hud.mapCalled, order[at.ball])
+    assert.equal(at.beacon, order[at.ball], 'the beacon is over the called green')
+    assert.ok(Math.abs(at.aim - (Math.atan2(at.green.side, at.green.yards) * 180) / Math.PI) < 0.01, 'aimed at the called green')
+    assert.ok(at.club.carry >= at.green.yards, `${at.club.name} reaches ${at.green.yards}`)
+    // A swing with just enough backswing for the distance, square.
+    t.say(at.id, { shot: { ...SQUARE, back: Math.round((200 * at.green.yards) / at.club.carry) } })
     await t.page.waitForFunction(() => window.__game.state.phase === 'result', null, { timeout: 10000 })
+    const banner = await t.state(() => window.__game.state.banner.text)
+    assert.match(banner, /^Called it! \+\d+$/)
     await t.page.waitForTimeout(650)
     await key(t.page, 'Enter')
-    await t.page.waitForFunction((n) => window.__game.state.phase !== 'result' || window.__game.state.screen === 'gameover', i)
+    await t.page.waitForFunction(() => window.__game.state.phase !== 'result' || window.__game.state.screen === 'gameover')
   }
   await t.page.waitForFunction(() => window.__game.state.screen === 'gameover')
-  const seat = await t.state(() => window.__game.state.seats[0])
-  assert.equal(seat.shots.length, 10)
-  assert.ok(seat.shots.every((s) => s.points > 0), JSON.stringify(seat.shots.map((s) => [s.carry, s.offline, s.points])))
+  // Both players were called the same greens, in the same order.
+  assert.deepEqual(seen.p1, seen.p2)
+  const seats = await t.state(() => window.__game.state.seats)
+  for (const seat of seats) {
+    assert.equal(seat.shots.length, 10)
+    assert.ok(seat.shots.every((s) => s.called && s.points >= 20), JSON.stringify(seat.shots.map((s) => [s.carry, s.offline, s.target, s.points])))
+  }
+  const save = await t.state(() => window.__game.save.data)
+  assert.equal(save.targetsBest.Ada, 999, 'the old free-for-all best is kept as it was')
+  assert.equal(save.calledBest.Ada, seats[0].shots.reduce((a, s) => a + s.points, 0))
   assert.equal(await t.state(() => window.__game.party.public.phase), 'over')
   await t.page.waitForFunction(() => window.__game.party.public.menu?.title === 'Challenge over')
   assert.deepEqual((await t.state(() => window.__game.party.public.menu)).items.map((i) => i.id), ['again', 'pick', 'title'])
   // The scorecard: one card in the middle of the screen, its buttons under the player's row.
   await t.page.waitForTimeout(100)
   const tiles = await t.state(() => window.__game.overMenu.items.map((_, i) => window.__game.overMenu.rect(i)))
-  const cardTop = tiles[0].y - 28 - 68 - 122 // the gap, one player's row, the heading
+  const cardTop = tiles[0].y - 28 - (2 * 78 - 10) - 122 // the gap, two players' rows, the heading
   const cardBottom = tiles.at(-1).y + tiles.at(-1).h + 30
   assert.ok(cardTop > 0 && cardBottom < 800, `the card fits the screen: ${cardTop} to ${cardBottom}`)
   assert.ok(Math.abs((cardTop + cardBottom) / 2 - 400) <= 1, `the card is centred: ${cardTop} to ${cardBottom}`)

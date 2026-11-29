@@ -5,6 +5,7 @@
 // listed distance (calibrate()), whatever the drag and lift numbers are.
 import { TUNING, YD } from './tuning.js'
 import { fairwayHalf, groundHeight, lieAt, SEA_LEVEL } from './terrain.js'
+import { lieRule } from './links.js'
 
 const STEP = 1 / 120
 const RECORD = 2 // keep every 2nd step: 60 points a second for drawing
@@ -35,12 +36,10 @@ export function simulate(shot, club, B = TUNING.ball, { from = null, cup = null 
   let rolling = false
   let rolledFor = 0 // seconds on the ground
   let rough = false
+  let rule = null // how the ball behaves where it is (links.js lieRule)
   let water = false
   let holed = false
   const P = TUNING.putting
-  const isRough = (lie) => lie !== 'fairway' && lie !== 'green' && lie !== 'fringe'
-  const isSand = (lie) => lie === 'sand' || lie === 'bunker'
-  let sand = false
   const points = [{ t, x, y, z }]
   for (let n = 1; n < 60 * 120; n++) {
     if (!rolling) {
@@ -75,15 +74,13 @@ export function simulate(shot, club, B = TUNING.ball, { from = null, cup = null 
           break
         }
         y = g
-        const lie = lieAt(x, z)
-        rough = isRough(lie)
-        sand = isSand(lie)
+        rule = lieRule(lieAt(x, z), B, club)
+        rough = rule.rough
         carry ??= { x, y, z, t: t + STEP }
-        // Sand swallows it: no bounce, and almost all its pace gone.
-        const keep = sand ? B.sandKeep : club.land * (rough ? 0.8 : 1)
-        vy = sand ? 0 : -vy * (rough ? B.roughBounce : B.bounce)
-        vx *= keep
-        vz *= keep
+        // Sand swallows it (no bounce, and almost all its pace gone); a course's ice lets it skid on.
+        vy = -vy * rule.bounce
+        vx *= rule.land
+        vz *= rule.land
         if (vy < B.hopMin) {
           vy = 0
           rolling = true
@@ -91,9 +88,8 @@ export function simulate(shot, club, B = TUNING.ball, { from = null, cup = null 
       }
     } else {
       const g = groundHeight(x, z)
-      const lie = lieAt(x, z)
-      rough = isRough(lie)
-      sand = isSand(lie)
+      rule = lieRule(lieAt(x, z), B, club)
+      rough = rule.rough
       // On a slope, gravity pulls it downhill.
       const gx = (groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z)) / 1
       const gz = (groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5)) / 1
@@ -102,11 +98,11 @@ export function simulate(shot, club, B = TUNING.ball, { from = null, cup = null 
       const v = Math.hypot(vx, vz)
       // Rolling drag eases off as it slows, so it trickles the last bit rather than stopping dead.
       const ease = B.rollEase + (1 - B.rollEase) * Math.min(1, v / B.rollEaseBelow)
-      const nv = v - (club.roll + (sand ? B.sandRoll : rough ? B.roughRoll : 0)) * ease * STEP
+      const nv = v - rule.drag * ease * STEP
       rolledFor += STEP
       // It stops when it's slow and the slope can't beat the grass's grip (or it has rolled long
       // enough: on rolling hills it would otherwise rock in a dip, or creep, for a minute).
-      const grip = club.roll + (sand ? B.sandRoll : rough ? B.roughRoll : 0)
+      const grip = rule.drag
       const pull = B.gravity * 0.6 * Math.hypot(gx, gz)
       if ((nv <= B.stopSpeed && pull <= grip) || rolledFor > B.maxRoll) {
         t += STEP

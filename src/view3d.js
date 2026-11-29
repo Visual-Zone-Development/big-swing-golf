@@ -16,6 +16,7 @@ import { addProps, createScenery } from './scenery.js'
 import { clothMaterial, pennantGeometry } from './cloth.js'
 import { loadBeans } from './beans/beans.js'
 import { GREEN, puttHeight } from './putting.js'
+import { buildMiniHole } from './minigolf-view.js'
 import { groundHeight } from './terrain.js'
 import { createLighting } from './lighting.js'
 
@@ -87,7 +88,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
   // ---- the resort and the golfers ---------------------------------------------------------------
   scenery = createScenery(scene)
   // The resort's props (beach huts, rocks) load in the background.
-  addProps(scene, props).catch((e) => console.warn('resort props not loaded', e))
+  addProps(scene, props, scenery).catch((e) => console.warn('resort props not loaded', e))
   if (software) goLight()
   // The sculpted beans (shared bean kit) load in the background; until then (or if they can't
   // load) the hand-built beans stand in. Once loaded, every golfer is rebuilt on them. Light mode
@@ -248,6 +249,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
    * pose (degrees: + back, - through); o.hand; o.lit: the green that was hit; o.called: the green called for this ball (Target challenge); o.land: where it landed; o.dt
    */
   let lastMode = ''
+  const miniHoles = new Map() // a mini golf hole (minigolf.js) → its 3D (minigolf-view.js)
   function draw(o) {
     clock += o.dt
     const aimRad = ((o.aim ?? 0) * Math.PI) / 180
@@ -261,6 +263,17 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
     const tee = o.tee ?? { x: 0, z: 0 }
     const teeY = o.tee ? groundHeight(tee.x, tee.z) : 0
     scenery.setPutting(Boolean(P) && G === GREEN)
+    // Mini golf: its hole (built the first time it's played), its toys posed from the hole's clock.
+    const MH = G?.mini ?? null
+    for (const [h, built] of miniHoles) built.group.visible = h === MH
+    if (MH) {
+      if (!miniHoles.has(MH)) {
+        const built = buildMiniHole(MH)
+        miniHoles.set(MH, built)
+        scene.add(built.group)
+      }
+      miniHoles.get(MH).update(o.miniClock ?? 0)
+    }
     scenery.setTargets(o.targets !== false)
     aim.visible = o.mode === 'address' && !P
     aim.rotation.y = -aimRad
@@ -286,7 +299,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
     if (P) {
       // The aim line: dashes up to the cup's distance (and a bit), each sitting on the green. With
       // the help's guide (P.path, the predicted roll), they follow its curve instead.
-      const reach = Math.min(12, Math.hypot(P.cup.x - P.from.x, P.cup.z - P.from.z) + 1)
+      const reach = P.reach ?? Math.min(12, Math.hypot(P.cup.x - P.from.x, P.cup.z - P.from.z) + 1) // (mini golf: to the first wall)
       const path = P.path?.length > 1 ? P.path : null
       let pi = 0
       let walked = 0
@@ -423,6 +436,10 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
       want.pos.set(b.x - sin * 22, b.y + 16, -(b.z - cos * 22))
       want.look.set(b.x, b.y, -b.z)
       follow(o.dt, 2.2)
+    } else if ((o.mode === 'putt' || o.mode === 'roll' || o.mode === 'rolled') && P && MH) {
+      // Mini golf: the whole hole from above and behind its tee, so the banks read from the couch.
+      miniFrame(MH, want)
+      follow(o.dt, o.snap ? 99 : 3)
     } else if (o.mode === 'putt' && P) {
       // Putting address: low behind the ball, looking along the aim toward the cup.
       const { bx, by, bz, s: ps, c: pc } = puttFrame(P, b)
@@ -527,6 +544,14 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
       sharp = k
       applyRatio()
     },
+    /** Play another course (useCourse(def) first): its scenery is built the first time, then shown. */
+    setCourse(def) {
+      scenery?.setCourse(def)
+    },
+    /** The courses whose scenery has been built (only what's been played). */
+    builtCourses() {
+      return scenery?.builtCourses() ?? []
+    },
     /** The Graphics setting: 'high' (full detail) | 'low' (light mode). */
     setGraphics(g) {
       if (g === 'low') goLight()
@@ -542,6 +567,10 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
     /** Jump the camera straight to its address spot (a new turn). */
     /** Jump the camera straight behind a putt (from, cup: {x, z}; dir radians). */
     snapPutt(P) {
+      if (P.green?.mini) {
+        miniFrame(P.green.mini, cam)
+        return
+      }
       const { bx, by, bz, s: ps, c: pc } = puttFrame(P, { x: P.from.x, y: puttHeight(P.from.x, P.from.z, P.green ?? GREEN), z: P.from.z })
       const ahead = Math.min(7, Math.hypot(P.cup.x - bx, P.cup.z - bz) * 0.55)
       cam.pos.set(bx - ps * 3.4, by + 1.45, -(bz - pc * 3.4))
@@ -653,6 +682,22 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
 
 /** Where the others watch a putt: in a line off the green's left edge, facing it (three.js space). */
 const puttWait = (G, i) => ({ x: G.x - G.rx * 1.25 - (i % 2) * 1.2, z: -(G.z - 3 + i * 1.8) })
+
+/**
+ * Mini golf's camera: above and behind the hole's tee end, far enough back that the whole hole
+ * (its walls' box) fills the screen, looking down at its middle. Into target.pos / target.look.
+ */
+function miniFrame(H, target) {
+  const { x0, x1, z0, z1 } = H.box
+  const cx = (x0 + x1) / 2
+  const cz = (z0 + z1) / 2
+  // Seen at a slant, the hole's length shrinks on screen by about the sine of the camera's tilt.
+  const tilt = (44 * Math.PI) / 180
+  const half = Math.max(((z1 - z0) / 2) * Math.sin(tilt) * 1.25, (x1 - x0) / 2 / 1.5) + 0.5 // the screen is about 1.6 wide to 1 high
+  const d = (half / Math.tan(((TUNING.camera.fov / 2) * Math.PI) / 180)) * 1.05
+  target.pos.set(cx, H.base + Math.sin(tilt) * d, -(cz - Math.cos(tilt) * d))
+  target.look.set(cx, H.base, -(cz + 0.3))
+}
 
 /** A putt's ball and line: the ball's spot and the aim's sine and cosine. */
 function puttFrame(P, b) {

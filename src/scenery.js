@@ -9,8 +9,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { TUNING, YD } from './tuning.js'
 import { fairwayHalf, groundHeight, landHeight, lieAt, SEA_LEVEL, surfaceAt } from './terrain.js'
-import { APRON, FAIRWAY_HALF, ellipseReach, HOLES, trapOutline } from './course.js'
-import { COAST, HILLS, shoreDistance } from './links.js'
+import { APRON, DEF, FAIRWAY_HALF, ellipseReach, HOLES, LAND, trapOutline } from './course.js'
+import { shoreDistance } from './links.js'
 import { GREEN, greenReach, puttHeight, slopeAt } from './putting.js'
 import { createTufts, grassMaterial, grassUVs, setGrassDetail } from './grass.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -86,7 +86,10 @@ export function createScenery(scene) {
   // The range: one mesh from 60 m behind the tee to well past the beach, coloured by what it is.
   // The course, south of it: another, a little finer (its coast has a bay and a headland).
   scene.add(landMesh(820, 820, 110, 110, 0, 350))
-  scene.add(landMesh(1000, 762, 200, 152, 0, -439))
+  // The course's land is its own mesh, built with the rest of the course (buildCourse); the one
+  // played at start-up has its land built here, as the range's is (it's the costliest piece).
+  // (Built later, after the rest of the scenery, it takes over twice as long in the browser.)
+  const startLand = landMesh(1000, 762, 200, 152, 0, -439)
 
   // The fairway: a fan, mown in stripes every 10 yards, rounded at both ends.
   const fw = new THREE.Shape()
@@ -245,22 +248,17 @@ export function createScenery(scene) {
     { x: -30, z: end + 90, y: 26, r: 26 }
   ])
 
-  // ---- the course: its fairways, traps, trees and buildings -----------------------------------------
-  // The course's own trees, palms and bushes share the range's materials, detail levels and breeze.
-  flora.push(...courseScenery(scene, { treeMat, bushMat, palmMat }))
-
   // ---- the tee ---------------------------------------------------------------------------------
-  // One at the range's tee and at every hole's: a rounded mown box, a tee peg and two big glossy
-  // ball markers.
+  // One at the range's tee and at every hole's (built with the course): a rounded mown box, a tee
+  // peg and two big glossy ball markers.
   const teeGeo = grassUVs(new THREE.LatheGeometry([[0, 0.07], [2.55, 0.07], [2.75, 0.04], [2.85, -0.02], [2.9, -0.06]].map(([x, y]) => new THREE.Vector2(x, y)), 40))
   const teeMat = grassMaterial({ color: COLORS.tee, stripes: true, stripe: 0.9, stripeAngle: Math.PI / 2, patch: 0.05, bump: 0.5, side: THREE.DoubleSide })
   const pegMat = new THREE.MeshStandardMaterial({ color: '#ffd23f' })
-  for (const { tee: at, cup } of [{ tee: { x: 0, z: 0 }, cup: { x: 0, z: 100 } }, ...HOLES]) {
-    // Turned to face its pin (three.js puts game z at -z).
+  /** A tee box at `at`, turned to face `cup` (three.js puts game z at -z). */
+  function teeBox(at, cup) {
     const box = new THREE.Group()
     box.position.set(at.x, 0, -at.z)
     box.rotation.y = -Math.atan2(cup.x - at.x, cup.z - at.z)
-    scene.add(box)
     const teeBox = new THREE.Mesh(teeGeo, teeMat)
     teeBox.position.set(0, 0, 0.4)
     teeBox.receiveShadow = true
@@ -273,7 +271,9 @@ export function createScenery(scene) {
       m.castShadow = true
       box.add(m)
     }
+    return box
   }
+  scene.add(teeBox({ x: 0, z: 0 }, { x: 0, z: 100 }))
   const basket = new THREE.Group()
   basket.add(new THREE.Mesh(new THREE.LatheGeometry([[0.12, 0], [0.24, 0.04], [0.3, 0.24], [0.28, 0.26]].map(([x, y]) => new THREE.Vector2(x, y)), 18), new THREE.MeshStandardMaterial({ color: '#d59a57', side: THREE.DoubleSide })))
   const balls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.3 }), 9)
@@ -330,15 +330,13 @@ export function createScenery(scene) {
   const putting = puttingGreen()
   putting.visible = false
   scene.add(putting)
-  // ---- the course's greens (always there) --------------------------------------------------------------
-  for (const hole of HOLES) scene.add(puttingGreen(hole.green))
 
   // ---- tufts: grass standing up out of the rough, where the camera is close ----------------------------
   const tuftRand = rng(97)
   const tuftItems = []
   const roughTones = ['#74c04a', '#82c955', '#6bb543', '#8dd05c', '#99d866']
   // No tufts on the course's greens or their fringes, or on a tee box.
-  const mown = (x, z) => HOLES.some((h) => greenReach(x, z, h.green) < 1 + h.green.fringe * 1.05 || Math.hypot(x - h.tee.x, z - h.tee.z) < 3.6 || [...h.sand, ...h.water].some((e) => ellipseReach(x, z, e) < 1.12))
+  const mown = (x, z) => HOLES.some((h) => greenReach(x, z, h.green) < 1 + h.green.fringe * 1.05 || Math.hypot(x - h.tee.x, z - h.tee.z) < 3.6 || [...h.sand, ...h.water, ...(h.patches ?? [])].some((e) => ellipseReach(x, z, e) < 1.12))
   const tuft = (x, z, s = 1, tones = roughTones) => !mown(x, z) && tuftItems.push({ x, z, y: groundHeight(x, z), s: s * (0.75 + tuftRand() * 0.6), r: tuftRand() * Math.PI, color: tones[Math.floor(tuftRand() * tones.length)] })
   // The rough either side of the fairway, thick near the tee and thinning out downrange.
   for (let i = 0; i < 2600; i++) {
@@ -370,13 +368,53 @@ export function createScenery(scene) {
   }
   const ringTufts = createTufts(ringItems)
   greens.add(ringTufts.mesh)
-  // Round each of the course's greens.
-  for (let i = 0; i < 500 * HOLES.length; i++) {
-    const G = HOLES[i % HOLES.length].green
-    const a = tuftRand() * Math.PI * 2
-    const e = 1 + G.fringe * (1.05 + tuftRand() * 1.4)
-    tuft(G.x + Math.cos(a) * G.rx * e, G.z + Math.sin(a) * G.rz * e, 1)
+  // ---- the course being played: built the first time it's played, then shown or hidden -----------
+  // Its land, fairways, traps, tees, greens, tufts, trees and buildings (courses/*.js has the data).
+  // Each course keeps its own; only the one being played is in view.
+  const courses = new Map() // id → { group, flora, tufts }
+  let active = null
+  let light = false
+  const mats = { treeMat, bushMat, palmMat }
+  let makeHut = null // addProps hands this over once the hut model has loaded
+  const addHuts = (c) => {
+    if (!makeHut || c.huts) return
+    c.huts = true
+    ;(c.def.dressing?.huts ?? []).forEach((h, k) => c.group.add(makeHut(h, k)))
   }
+  function buildCourse(def, rand, land = null) {
+    const group = new THREE.Group()
+    group.add(land ?? landMesh(1000, 762, 200, 152, 0, -439))
+    const courseFlora = courseScenery(group, mats, def)
+    for (const h of def.holes) group.add(teeBox(h.tee, h.cup))
+    for (const h of def.holes) group.add(puttingGreen(h.green))
+    // Tufts round each green (none on a green, a tee or in a trap).
+    const items = []
+    const ownTuft = (x, z) => !mown(x, z) && items.push({ x, z, y: groundHeight(x, z), s: 0.75 + rand() * 0.6, r: rand() * Math.PI, color: roughTones[Math.floor(rand() * roughTones.length)] })
+    for (let i = 0; i < 500 * def.holes.length; i++) {
+      const G = def.holes[i % def.holes.length].green
+      const a = rand() * Math.PI * 2
+      const e = 1 + G.fringe * (1.05 + rand() * 1.4)
+      ownTuft(G.x + Math.cos(a) * G.rx * e, G.z + Math.sin(a) * G.rz * e)
+    }
+    const courseTufts = createTufts(items)
+    group.add(courseTufts.mesh)
+    scene.add(group)
+    const built = { def, group, flora: courseFlora, tufts: courseTufts, huts: false }
+    addHuts(built)
+    return built
+  }
+  /** Show this course (the one course.js is playing: useCourse(def) first), building it the first time. */
+  function setCourse(def = DEF, rand = rng(97 + def.id.length), land = null) {
+    if (!courses.has(def.id)) courses.set(def.id, buildCourse(def, rand, land))
+    for (const [id, c] of courses) c.group.visible = id === def.id
+    active = courses.get(def.id)
+    active.flora.forEach((f) => f.setLight(light))
+    active.tufts.mesh.visible = !light
+    return active
+  }
+  // The course being played at start-up (Seaside unless another was picked last time), built now so
+  // the title's view behind the range is whole. Its tufts carry on from the range's random numbers.
+  setCourse(DEF, tuftRand, startLand)
   const tufts = createTufts(tuftItems)
   scene.add(tufts.mesh)
   // Round the putting green's fringe (hidden with the green).
@@ -405,14 +443,26 @@ export function createScenery(scene) {
       yardLines.visible = on
     },
     /** Light mode (slow machines): drop the small stuff nobody misses. */
-    setLight(light) {
-      setGrassDetail(!light)
-      flowerMesh.visible = !light
-      tufts.mesh.visible = !light
-      fringeTufts.mesh.visible = !light
-      ringTufts.mesh.visible = !light
-      flora.forEach((f) => f.setLight(light)) // fewer trees, no bushes, all of them the cheap version
+    setLight(on) {
+      light = on
+      setGrassDetail(!on)
+      flowerMesh.visible = !on
+      tufts.mesh.visible = !on
+      fringeTufts.mesh.visible = !on
+      ringTufts.mesh.visible = !on
+      active.tufts.mesh.visible = !on
+      flora.forEach((f) => f.setLight(on)) // fewer trees, no bushes, all of them the cheap version
+      active.flora.forEach((f) => f.setLight(on))
     },
+    /** Play another course: show it (built the first time), hide the others. useCourse(def) first. */
+    setCourse,
+    /** The beach huts' model has loaded (addProps): put the courses' huts up. */
+    useHuts(make) {
+      makeHut = make
+      for (const c of courses.values()) addHuts(c)
+    },
+    /** The courses built so far (ids), for the tests: only what's been played is built. */
+    builtCourses: () => [...courses.keys()],
     /**
      * Animate (camera: its position, for the trees' detail): the breeze (trees, palms, flags), the
      * sea, boats bob, the lit green's flag glows, the called green's beacon pulses, the lighthouse
@@ -421,11 +471,13 @@ export function createScenery(scene) {
     update(dt, lit = -1, camera = null, called = -1) {
       clock += dt
       flora.forEach((f) => f.update(camera))
+      active.flora.forEach((f) => f.update(camera))
       wind.value = clock
       sea.update(dt)
       clouds.update(clock)
       gulls.update(dt)
       tufts.update(dt)
+      active.tufts.update(dt)
       fringeTufts.update(dt)
       ringTufts.update(dt)
       greens.children.forEach((g, i) => {
@@ -589,11 +641,14 @@ function sandTexture() {
 }
 
 /**
- * The course's own scenery, on its ground south of the range (links.js): mown fairways and
- * aprons, bunkers and beaches, the pond, trees on the hills and down the third hole's valley,
- * palms along the shore, the lighthouse on the headland and the clubhouse.
+ * A course's own scenery, on its ground south of the range (links.js), into `scene` (the course's
+ * group): mown fairways and aprons, bunkers and beaches, ponds, the course's own lies (patches, in
+ * their colour), trees on the hills and down its valleys, palms along the shore, and the
+ * lighthouse and clubhouse where its `dressing` puts them (Seaside: the headland and the south-west).
  */
-function courseScenery(scene, mats) {
+function courseScenery(scene, mats, def) {
+  const HOLES = def.holes
+  const dress = def.dressing ?? {}
   const rand = rng(53)
   // Fairways: a ribbon along each hole's line, round at the ends and the bend; an apron round each green.
   const mownParts = []
@@ -650,14 +705,29 @@ function courseScenery(scene, mats) {
   flat(sandParts, new THREE.MeshStandardMaterial({ color: '#ffffff', map: sandTexture(), roughness: 1 }))
   flat(lipParts, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }))
   flat(waterParts, new THREE.MeshStandardMaterial({ color: COLORS.sea, roughness: 0.12, metalness: 0.05 }))
+  // The course's own lies: each patch a flat pool in its lie's colour, with a soft rim.
+  const patchParts = []
+  for (const h of HOLES) {
+    for (const e of h.patches ?? []) {
+      const color = new THREE.Color(def.lies?.[e.lie]?.color ?? '#ffffff')
+      const g = trapFill(e, 0.03)
+      g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, () => [color.r, color.g, color.b]).flat(), 3))
+      patchParts.push(g)
+      patchParts.push(trapLip(e, [
+        { grow: 0, y: 0.03, color: color.clone().lerp(new THREE.Color('#ffffff'), 0.4) },
+        { grow: 1.2, y: 0.012, color: COLORS.rough }
+      ]))
+    }
+  }
+  flat(patchParts, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.05 }))
 
   // Trees: thick on the hills, a loose line down each side of the third hole's valley, a few
   // elsewhere. Palms along the shore. Nothing on the mown ground or in a trap.
-  const clear = (x, z, room) => ['rough', 'hill'].includes(lieAt(x, z)) && HOLES.every((h) => greenReach(x, z, h.green) > APRON + 0.5 && Math.hypot(x - h.tee.x, z - h.tee.z) > room && [...h.sand, ...h.water].every((e) => ellipseReach(x, z, e) > 1.5))
+  const clear = (x, z, room) => ['rough', 'hill'].includes(lieAt(x, z)) && HOLES.every((h) => greenReach(x, z, h.green) > APRON + 0.5 && Math.hypot(x - h.tee.x, z - h.tee.z) > room && [...h.sand, ...h.water, ...(h.patches ?? [])].every((e) => ellipseReach(x, z, e) > 1.5))
   const trees = []
   const palms = []
   const bushes = []
-  for (const m of HILLS) {
+  for (const m of LAND.hills ?? []) {
     const n = Math.round((m.rx * m.rz) / 120)
     for (let i = 0; i < n; i++) {
       const a = rand() * Math.PI * 2
@@ -666,27 +736,29 @@ function courseScenery(scene, mats) {
       if (clear(x, z, 9)) trees.push([x, z, 0.9 + rand() * 0.7])
     }
   }
-  const third = HOLES[2].fairway
-  for (let i = 0; i + 1 < third.length; i++) {
-    const a = third[i]
-    const b = third[i + 1]
-    const len = Math.hypot(b.x - a.x, b.z - a.z)
-    const [nx, nz] = [(b.z - a.z) / len, -(b.x - a.x) / len]
-    for (let d = 8; d < len; d += 13) {
-      for (const side of [-1, 1]) {
-        const off = side * (FAIRWAY_HALF + 6 + rand() * 7)
-        const [x, z] = [a.x + ((b.x - a.x) * d) / len + nx * off, a.z + ((b.z - a.z) * d) / len + nz * off]
-        if (clear(x, z, 9)) trees.push([x, z, 1 + rand() * 0.5])
-        if (rand() < 0.5 && clear(x + nx * side * 5, z + nz * side * 5, 9)) bushes.push([x + nx * side * 5, z + nz * side * 5, 0.8 + rand() * 0.6])
+  for (const third of (dress.valleys ?? []).map((i) => HOLES[i].fairway)) {
+    for (let i = 0; i + 1 < third.length; i++) {
+      const a = third[i]
+      const b = third[i + 1]
+      const len = Math.hypot(b.x - a.x, b.z - a.z)
+      const [nx, nz] = [(b.z - a.z) / len, -(b.x - a.x) / len]
+      for (let d = 8; d < len; d += 13) {
+        for (const side of [-1, 1]) {
+          const off = side * (FAIRWAY_HALF + 6 + rand() * 7)
+          const [x, z] = [a.x + ((b.x - a.x) * d) / len + nx * off, a.z + ((b.z - a.z) * d) / len + nz * off]
+          if (clear(x, z, 9)) trees.push([x, z, 1 + rand() * 0.5])
+          if (rand() < 0.5 && clear(x + nx * side * 5, z + nz * side * 5, 9)) bushes.push([x + nx * side * 5, z + nz * side * 5, 0.8 + rand() * 0.6])
+        }
       }
     }
   }
   // Far hills to the west and south: scattered trees closing the view.
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < (dress.farTrees ? 160 : 0); i++) {
     const [x, z] = [-520 + rand() * 520, -760 + rand() * 660]
     if ((x < -240 || z < -480) && clear(x, z, 9) && shoreDistance(x, z) > 30) trees.push([x, z, 0.9 + rand() * 0.8])
   }
   // Palms a little inland of the shore, from the range's end of the bay round the headland and down the cliff.
+  const COAST = dress.palms ? (LAND.coast ?? []) : []
   for (let i = 0; i + 1 < COAST.length - 2; i++) {
     const [ax, az] = COAST[i]
     const [bx, bz] = COAST[i + 1]
@@ -711,33 +783,37 @@ function courseScenery(scene, mats) {
   flora.forEach((f) => f.update(null))
 
   // The lighthouse on the headland's tip, on a low rocky base.
-  const tip = new THREE.Group()
-  tip.position.set(203, 0, 236)
-  tip.add(merged([[0, 0, 0, 7], [5, -0.4, 3, 4.5], [-4, -0.4, -3, 5]].map(([x, y, z, r]) => [at(new THREE.SphereGeometry(1, 14, 10), x, y, z, r, r * 0.3, r), '#b9a48f'])))
-  const lh = lighthouse()
-  lh.position.y = 1.6
-  tip.add(lh)
-  scene.add(tip)
+  if (dress.lighthouse) {
+    const tip = new THREE.Group()
+    tip.position.set(dress.lighthouse.x, 0, -dress.lighthouse.z)
+    tip.add(merged([[0, 0, 0, 7], [5, -0.4, 3, 4.5], [-4, -0.4, -3, 5]].map(([x, y, z, r]) => [at(new THREE.SphereGeometry(1, 14, 10), x, y, z, r, r * 0.3, r), '#b9a48f'])))
+    const lh = lighthouse()
+    lh.position.y = 1.6
+    tip.add(lh)
+    scene.add(tip)
+  }
 
   // The clubhouse, south-west of the first tee: cream walls, a terracotta roof, a veranda.
-  const house = new THREE.Group()
-  house.position.set(-140, 0, 398)
-  house.rotation.y = -0.5
-  house.add(
-    merged([
-      [new THREE.BoxGeometry(20, 5, 11).translate(0, 2.5, 0), '#fff4dc'],
-      [new THREE.CylinderGeometry(0.1, 9.2, 5, 4, 1).rotateY(Math.PI / 4).scale(1.75, 1, 1).translate(0, 7.4, 0), '#e8703f'],
-      [new THREE.BoxGeometry(22, 0.35, 4).translate(0, 3.6, 7.2), '#e8703f'],
-      ...[-9, -3, 3, 9].map((x) => [new THREE.CylinderGeometry(0.22, 0.22, 3.6, 8).translate(x, 1.8, 8.8), '#fff8ec']),
-      [new THREE.BoxGeometry(2.2, 3.4, 0.2).translate(0, 1.7, 5.6), '#2a6fb0'],
-      ...[-6.5, 6.5].map((x) => [new THREE.BoxGeometry(3, 1.8, 0.2).translate(x, 2.9, 5.6), '#9fd8ff'])
-    ])
-  )
-  house.traverse((o) => {
-    o.castShadow = true
-    o.receiveShadow = true
-  })
-  scene.add(house)
+  if (dress.clubhouse) {
+    const house = new THREE.Group()
+    house.position.set(dress.clubhouse.x, 0, -dress.clubhouse.z)
+    house.rotation.y = dress.clubhouse.rot ?? 0
+    house.add(
+      merged([
+        [new THREE.BoxGeometry(20, 5, 11).translate(0, 2.5, 0), '#fff4dc'],
+        [new THREE.CylinderGeometry(0.1, 9.2, 5, 4, 1).rotateY(Math.PI / 4).scale(1.75, 1, 1).translate(0, 7.4, 0), '#e8703f'],
+        [new THREE.BoxGeometry(22, 0.35, 4).translate(0, 3.6, 7.2), '#e8703f'],
+        ...[-9, -3, 3, 9].map((x) => [new THREE.CylinderGeometry(0.22, 0.22, 3.6, 8).translate(x, 1.8, 8.8), '#fff8ec']),
+        [new THREE.BoxGeometry(2.2, 3.4, 0.2).translate(0, 1.7, 5.6), '#2a6fb0'],
+        ...[-6.5, 6.5].map((x) => [new THREE.BoxGeometry(3, 1.8, 0.2).translate(x, 2.9, 5.6), '#9fd8ff'])
+      ])
+    )
+    house.traverse((o) => {
+      o.castShadow = true
+      o.receiveShadow = true
+    })
+    scene.add(house)
+  }
   return flora
 }
 
@@ -1033,18 +1109,13 @@ function addClouds(scene) {
 
 /** Where the beach huts stand (game space): on the dunes along the right, facing the range. */
 /** The huts behind the course's second green: [x, z, turn (radians: 0 faces three +z, game −z)]. */
-const COURSE_HUTS = [
-  [10, -128, 0.25],
-  [22, -124, 0],
-  [34, -125, -0.25]
-]
 const HUT_COLORS = ['#3fcfa6', '#ff8a9a', '#ffd25c', '#6cc3ff', '#b79cff']
 /**
  * Load the resort's props and put them in the scene: a row of beach huts on the dunes (one model,
  * recoloured), and rocks along the waterline and by the tee. base: the folder the GLBs are served
  * from. Resolves when they're placed; the scene works without them.
  */
-export async function addProps(scene, base) {
+export async function addProps(scene, base, scenery = null) {
   const loader = new GLTFLoader()
   const [hut, rocks] = await Promise.all(['beach-hut', 'rocks'].map((f) => loader.loadAsync(`${base}${f}.glb`)))
   const group = new THREE.Group()
@@ -1066,10 +1137,11 @@ export async function addProps(scene, base) {
     h.receiveShadow = true
     group.add(holder)
   }
-  // And three behind the second hole's green on the course, facing it across the beach.
-  for (const [x, z, turn] of COURSE_HUTS) {
+  // And any on the course (its dressing's `huts`: on Seaside, three behind the second green, facing
+  // it across the beach), in every course built so far and every one built later.
+  const courseHut = ([x, z, turn], k) => {
     const h = hutMesh.clone()
-    h.material = hueShifted(hutMesh.material, 160 / 360, HUT_COLORS[i++ % HUT_COLORS.length])
+    h.material = hueShifted(hutMesh.material, 160 / 360, HUT_COLORS[(i + k) % HUT_COLORS.length])
     const holder = new THREE.Group()
     holder.add(h)
     holder.scale.setScalar(hutScale)
@@ -1077,8 +1149,9 @@ export async function addProps(scene, base) {
     holder.rotation.y = turn
     h.castShadow = true
     h.receiveShadow = true
-    group.add(holder)
+    return holder
   }
+  scenery?.useHuts(courseHut)
   // Rocks: one instanced mesh; clusters along the waterline, by the lighthouse point and the tee.
   const rockMesh = firstMesh(rocks.scene)
   const rockSize = sizeOf(rocks.scene).x

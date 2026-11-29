@@ -129,33 +129,17 @@ export function rollPutt(from, dir, speed, cup, P = TUNING.putting, G = GREEN) {
     const d = Math.hypot(cx, cz)
     if (d < R && !overCup) {
       overCup = true
-      const sp = Math.hypot(vx, vz)
-      // How far from the middle it's travelling: the closer, the faster it can go and still drop.
-      const off = sp > 1e-6 ? Math.abs(cx * vz - cz * vx) / sp : 0
-      const catchSpeed = P.catch * Math.sqrt(Math.max(0, 1 - (off / R) ** 2))
-      if (sp <= catchSpeed) {
+      const m = meetCup(cx, cz, vx, vz, P)
+      if (m.holed) {
         holed = true
         break
       }
-      const side = Math.sign(cx * vz - cz * vx) || 1 // which side of the middle it's passing
-      if (off > R * P.lipEdge && sp < catchSpeed * P.lipRange + 0.4) {
-        // Lip out: the rim swings it round and out, slower.
-        lipped = true
-        turn(side * P.lipTurn * (1 - (off / R) * 0.4), P.lipKeep)
-      } else {
-        // Much too fast: it hops over, a little off line.
-        hopped = true
-        turn(side * 6 * (off / R), P.hopKeep)
-      }
+      lipped ||= m.lipped
+      hopped ||= m.hopped
+      ;[vx, vz] = [m.vx, m.vz]
     } else if (d >= R) overCup = false
     if (i % 4 === 0) points.push({ t, x, y: puttHeight(x, z, G) + rb, z })
     if (greenReach(x, z, G) > 1.8) break
-  }
-  function turn(deg, keep) {
-    const r = (deg * Math.PI) / 180
-    const c = Math.cos(r)
-    const s = Math.sin(r)
-    ;[vx, vz] = [(vx * c + vz * s) * keep, (-vx * s + vz * c) * keep]
   }
   // The ball drops: a little fall into the cup.
   if (holed) {
@@ -168,6 +152,28 @@ export function rollPutt(from, dir, speed, cup, P = TUNING.putting, G = GREEN) {
   const rest = holed ? points[points.length - 1] : { t, x, y: puttHeight(x, z, G) + rb, z }
   if (!holed) points.push(rest)
   return { points, rest, holed, lipped, hopped, length }
+}
+
+/**
+ * The ball's centre has just come over the cup, (cx, cz) from its middle, moving (vx, vz): it drops
+ * if it's slow enough for how close to the middle it's passing; a bit too fast and off the very
+ * edge, the rim swings it round and out, slower (a lip-out); much too fast, it hops over a little
+ * off line. Returns { holed, lipped, hopped, vx, vz }. Shared by the green and mini golf.
+ */
+export function meetCup(cx, cz, vx, vz, P = TUNING.putting) {
+  const R = P.cup
+  const sp = Math.hypot(vx, vz)
+  // How far from the middle it's travelling: the closer, the faster it can go and still drop.
+  const off = sp > 1e-6 ? Math.abs(cx * vz - cz * vx) / sp : 0
+  const catchSpeed = P.catch * Math.sqrt(Math.max(0, 1 - (off / R) ** 2))
+  if (sp <= catchSpeed) return { holed: true, lipped: false, hopped: false, vx, vz }
+  const side = Math.sign(cx * vz - cz * vx) || 1 // which side of the middle it's passing
+  const lip = off > R * P.lipEdge && sp < catchSpeed * P.lipRange + 0.4
+  const [deg, keep] = lip ? [side * P.lipTurn * (1 - (off / R) * 0.4), P.lipKeep] : [side * 6 * (off / R), P.hopKeep]
+  const r = (deg * Math.PI) / 180
+  const c = Math.cos(r)
+  const s = Math.sin(r)
+  return { holed: false, lipped: lip, hopped: !lip, vx: (vx * c + vz * s) * keep, vz: (-vx * s + vz * c) * keep }
 }
 
 /**

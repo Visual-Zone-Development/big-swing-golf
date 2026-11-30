@@ -35,7 +35,7 @@ import { clubFor, COURSE, courseStandings, DEF, HOLES, holeYards, MAX_STROKES, n
 import { courseById, pickable } from './courses/index.js'
 import { lieRule } from './links.js'
 import { miniRoll, placeHole, toWall } from './minigolf.js'
-import { TEST_HOLES } from './minigolf-holes.js'
+import { BOARDWALK, TEST_HOLES } from './minigolf-holes.js'
 import { greenReach } from './green.js'
 import { calledOrder, scoreLanding, standings } from './targets.js'
 import { LEVEL_OPTIONS, levelId, LEVELS, levelOf } from './levels.js'
@@ -171,13 +171,14 @@ const MODES = [
   }
 ]
 /**
- * Mini golf (minigolf.js): only its test holes so far, one or two of the engine's pieces each, and
- * only with ?minigolf in the address until the first real mini golf course is built.
+ * Mini golf (minigolf.js): the Boardwalk, nine toy holes by the beach huts (minigolf-holes.js).
+ * With ?minigolf in the address, the engine's test holes instead (one or two pieces each).
  */
 const MINI_ON = /[?&]minigolf\b/.test(globalThis.location?.search ?? '')
-const MINI = TEST_HOLES.map((def) => placeHole(def))
+const MINI = (MINI_ON ? TEST_HOLES : BOARDWALK).map((def) => placeHole(def))
+const MINI_NAME = MINI_ON ? 'test holes' : 'the Boardwalk'
 const MINI_PAR = MINI.reduce((a, h) => a + h.par, 0)
-if (MINI_ON) MODES.push({ value: 'mini', label: 'Mini golf', title: `Mini golf: test holes · par ${MINI_PAR}` })
+MODES.push({ value: 'mini', label: 'Mini golf', title: `Mini golf: ${MINI_NAME} · ${MINI.length} holes · par ${MINI_PAR}` })
 const HANDS = [
   { value: 'R', label: 'Right-handed' },
   { value: 'L', label: 'Left-handed' }
@@ -219,7 +220,7 @@ const MODE_SHORT = {
   putting: 'A fresh putt every turn',
   putts: 'Nine holes on the green, fewest putts',
   course: 'Real holes and par: then pick a course',
-  mini: 'Walls, ramps, a jump, a tunnel and a windmill'
+  mini: MINI_ON ? 'Walls, ramps, a jump, a tunnel and a windmill' : 'Nine toy holes on the boardwalk'
 }
 const MODE_ICON = { practice: '🏌️', targets: '🎯', putting: '⛳', putts: '🏆', course: '🌊', mini: '🌀' }
 /**
@@ -573,6 +574,7 @@ function soloGame() {
 function startTurn() {
   const s = seat()
   state.aimFor = 0
+  state.resultHold = null // (a hole in one holds its moment longer)
   if (s) {
     const kind = hintKind(s)
     hintTurns.set(kind, (hintTurns.get(kind) ?? 0) + 1)
@@ -1020,8 +1022,21 @@ function finishPutt() {
     if (r.holed) {
       s.done = true
       text = scoreName(s.strokes, miniHole().par)
-      sub = s.strokes === 1 ? 'In one!' : `${s.strokes} strokes`
+      sub = s.strokes === 1 ? `${miniHole().name} in one!` : `${s.strokes} strokes`
       color = GOLD
+      if (s.strokes === 1) {
+        // A hole in one: its own big moment. A fanfare, confetti from the cup, everyone cheering,
+        // the camera jolts, the phone buzzes long, and the moment holds a little longer.
+        sfx.target(0)
+        cheer(s, 'cheer')
+        for (const o of state.seats) if (o !== s) view.react(o.look, 'cheer')
+        const cup = { ...miniHole().cup, y: miniHole().height(miniHole().cup.x, miniHole().cup.z) }
+        view.burst(cup, [s.color, GOLD, '#ffffff', TEAL, PINK], 200)
+        view.bump(0.6)
+        buzz(s, 400)
+        state.resultHold = 4.8
+        state.aces = (state.aces ?? 0) + 1
+      }
     } else if (r.water || r.out) {
       // In the water or off the hole: a penalty stroke, played again from where it was putted.
       s.strokes++
@@ -1363,7 +1378,7 @@ function playUpdate(dt) {
   if (state.phase === 'lineup') return lineupUpdate(dt)
   if (state.banner) state.banner.t += dt
   // Mini golf: the toys keep moving between putts (during one, the roll moves the clock: rollUpdate).
-  if (isMini() && state.phase !== 'flight') state.miniClock += dt
+  if (isMini() && state.phase !== 'flight') state.miniClock += dt * TUNING.mini.clockRate
   if (state.phase === 'aim' || state.phase === 'meter') state.aimFor = (state.aimFor ?? 0) + dt
   // The golfer: follows the phone's swing live, or plays the follow-through after a hit.
   const live = s.kind === 'phone' ? party.inputs[s.id] ?? {} : {}
@@ -1381,7 +1396,7 @@ function playUpdate(dt) {
   else if (state.phase === 'result') {
     state.resultTime += dt
     const skip = input.pressed('a') || (s.kind === 'local' && party.pressed(s.id, 'a')) || (input.pointer.pressed && !inside(input.pointer, PAUSE_BUTTON))
-    if (state.resultTime > 3.2 || (state.resultTime > 0.6 && skip)) nextTurn()
+    if (state.resultTime > (state.resultHold ?? 3.2) || (state.resultTime > 0.6 && skip)) nextTurn()
   }
 }
 
@@ -1731,7 +1746,9 @@ const MODE_TEXT = {
   putting: 'A fresh putt every turn, short, middling and long. The help reads the break.',
   putts: 'Nine holes, fewest putts wins. Whoever is farthest from the cup putts next.',
   course: 'Real golf, hole by hole: everyone tees off, then whoever is farthest from the pin plays next. Fewest strokes wins. Pick the course next.',
-  mini: `${MINI.length} toy holes to try every piece: bank it off the walls, up the ramp and over the pond, through the tunnel, past the gate and the windmill. Up to ${TUNING.mini.strokes} strokes a hole; farthest from the cup putts next.`
+  mini: MINI_ON
+    ? `${MINI.length} toy holes to try every piece: bank it off the walls, up the ramp and over the pond, through the tunnel, past the gate and the windmill. Up to ${TUNING.mini.strokes} strokes a hole; farthest from the cup putts next.`
+    : `Nine toy holes on the boardwalk by the beach huts: banks, a ramp, a pipe, the windmill, a gate, two levels and the lighthouse to finish. Up to ${TUNING.mini.strokes} strokes a hole; farthest from the cup putts next.`
 }
 
 function drawTitle() {
@@ -3387,7 +3404,7 @@ function drawResults() {
   const seat = (r) => state.seats.find((x) => x.id === r.id)
   if (isMini()) {
     kicker = `Round over · ${MINI.length} holes · par ${MINI_PAR}`
-    title = 'Mini golf'
+    title = MINI_ON ? 'Mini golf' : 'The Boardwalk'
     rows = courseStandings(state.seats).map((r) => {
       const s = seat(r)
       return { s, total: r.total, detail: toPar(r.total, MINI_PAR), good: r.total <= MINI_PAR }

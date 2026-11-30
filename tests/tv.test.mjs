@@ -823,7 +823,7 @@ test('every menu’s words stay inside their boxes at every text size, and the S
     }
     // The game picker: every game, and its card.
     await t.page.evaluate(() => (window.__game.state.screen = 'pick'))
-    for (const id of ['practice', 'targets', 'putting', 'putts', 'course', 'back']) {
+    for (const id of ['practice', 'targets', 'putting', 'putts', 'course', 'mini', 'back']) {
       await t.page.evaluate((id) => window.__game.pickMenu.select(id), id)
       await frames(t.page)
       assert.deepEqual(await t.state(() => window.__game.overflow), [], `picker, ${id}, text ${size}`)
@@ -1104,7 +1104,7 @@ test('after everyone joins, nobody is thrown onto the range: the phones get “W
   await t.page.waitForFunction(() => window.__game.state.screen === 'pick')
   const menu = await t.state(() => window.__game.party.public.menu)
   assert.equal(menu.title, 'What are we playing?')
-  assert.deepEqual(menu.items.map((i) => i.id), ['practice', 'targets', 'putting', 'putts', 'course', 'back'])
+  assert.deepEqual(menu.items.map((i) => i.id), ['practice', 'targets', 'putting', 'putts', 'course', 'mini', 'back'])
   assert.ok(menu.items.slice(0, 5).every((i) => i.sub && i.icon), 'each game has a line and an icon for its card')
   // Back to the lobby, and in again; then Bo (not the first to join) picks the course.
   t.say('p2', { menu: { id: 'back' } })
@@ -1460,6 +1460,54 @@ test('mini golf (with ?minigolf): the test holes in the game picker; a phone put
   const card = await t.state(() => window.__game.state.seats[0].card)
   assert.deepEqual(card, [1, 3, 3, 1])
   assert.equal(await t.state(() => window.__game.save.data.miniBest.Ada), 8)
+  assert.deepEqual(t.errors, [])
+  await t.page.close()
+})
+
+test('the Boardwalk: mini golf in the game picker for everyone; two phones play all nine, every ace is a hole in one with its own moment, and the round ends on a scorecard with a winner and bests', async () => {
+  const t = await tv()
+  await t.page.evaluate(() => {
+    window.__game.TUNING.mini.rollSpeed = 40
+    window.__game.TUNING.mini.clockRate = 0 // the toys hold still between putts, so each ace's moment is exact
+  })
+  t.mode = 'mini'
+  await startParty(t, [['p1', 'Ada'], ['p2', 'Bo']])
+  const holes = await t.state(() => window.__game.party.public.ballsLeft)
+  assert.match(holes, /^Hole 1 of 9 · Straight Away · par 2/)
+  const { BOARDWALK } = await import('../src/minigolf-holes.js')
+  for (const [n, def] of BOARDWALK.entries()) {
+    await t.page.waitForFunction((n) => window.__game.state.hole === n && window.__game.state.phase === 'aim' && window.__game.party.public.turn === 'p1', n)
+    // Ada plays the hole's ace: its line, its moment, its pace.
+    await t.page.evaluate((ace) => {
+      const g = window.__game
+      const s = g.state.seats[0]
+      s.paim = ace.aim - (Math.atan2(s.cup.x - s.ball.x, s.cup.z - s.ball.z) * 180) / Math.PI
+      g.state.miniClock = ace.clock
+    }, def.ace)
+    await miniPutt(t, 'p1', def.ace.speed)
+    assert.equal(await t.state(() => window.__game.state.banner?.text), 'Hole in one!', `${def.name}: Ada's ace`)
+    assert.equal(await t.state(() => window.__game.state.banner?.sub), `${def.name} in one!`)
+    assert.equal(await t.state(() => window.__game.state.resultHold), 4.8, 'the moment holds longer')
+    // Bo has had a putt already, and is by the cup: he holes this one for two.
+    await t.page.evaluate(() => {
+      const g = window.__game
+      const bo = g.state.seats[1]
+      bo.ball = { x: bo.cup.x, z: bo.cup.z - 0.4 }
+      bo.strokes = 1
+      g.state.resultTime = 99
+    })
+    await t.page.waitForFunction(() => window.__game.state.phase === 'aim' && window.__game.party.public.turn === 'p2')
+    await miniPutt(t, 'p2', 1.1)
+    assert.equal(await t.state(() => window.__game.state.seats[1].done), true, `${def.name}: Bo holed out`)
+    await t.page.evaluate(() => (window.__game.state.resultTime = 99))
+  }
+  await t.page.waitForFunction(() => window.__game.state.screen === 'gameover')
+  assert.equal(await t.state(() => window.__game.party.public.menu?.title), 'Round over')
+  assert.deepEqual(await t.state(() => window.__game.state.seats.map((s) => s.card)), [Array(9).fill(1), Array(9).fill(2)])
+  assert.equal(await t.state(() => window.__game.state.aces), 9)
+  const best = await t.state(() => window.__game.save.data.miniBest)
+  assert.deepEqual(best, { Ada: 9, Bo: 18 })
+  assert.equal(await t.state(() => window.__game.party.public.cards[0].score), '9 ✓')
   assert.deepEqual(t.errors, [])
   await t.page.close()
 })

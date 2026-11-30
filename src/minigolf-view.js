@@ -101,8 +101,13 @@ export function buildMiniHole(H) {
   feltMesh.receiveShadow = true
   group.add(feltMesh)
 
-  // A wooden plinth under the felt (the hole sits on the range), and the walls on top of it.
+  // The boardwalk: planks under and round the hole, a little proud of the grass.
   const parts = []
+  const m = 0.7
+  for (let x = x0 - m, k = 0; x < x1 + m; x += 0.3, k++) {
+    parts.push(slab({ x: x + 0.14, z: z0 - m }, { x: x + 0.14, z: z1 + m }, 0.27, 0, 0.05, k % 2 ? '#c7905a' : '#b98050'))
+  }
+  // A wooden plinth under the felt, and the walls on top of it.
   const outline = H.outline.map(([x, z]) => ({ x, z }))
   outline.forEach((p, i) => parts.push(slab(p, outline[(i + 1) % outline.length], M.wallThick + 0.04, 0, H.base, '#b0703a')))
   for (const w of H.walls) {
@@ -127,6 +132,50 @@ export function buildMiniHole(H) {
       hole.position.y += 0.002
       group.add(ring, hole)
     }
+  }
+
+  // What stands on it: a lighthouse over a passage (its walls are the hole's), red and white bands,
+  // a lamp room that glows, a red cap.
+  const lamps = []
+  for (const p of H.props ?? []) {
+    if (p.kind === 'planter') {
+      // A hedge in a wooden box, with blossoms on top: fills a block the walls go round.
+      const y = H.height(p.x, p.z)
+      const hedge = []
+      hedge.push(paint(new THREE.BoxGeometry(p.w - 0.04, 0.22, p.l - 0.04).translate(p.x, y + 0.11, -p.z).toNonIndexed(), '#b98050'))
+      hedge.push(paint(new RoundedBoxGeometry(p.w - 0.16, 0.34, p.l - 0.16, 3, 0.12).translate(p.x, y + 0.36, -p.z).toNonIndexed(), '#3f9d4a'))
+      for (let i = 0; i < Math.round(p.l * 2.4); i++) {
+        const bz = p.z - p.l / 2 + 0.25 + ((i * 0.618) % 1) * (p.l - 0.5)
+        const bx = p.x + (((i * 0.37) % 1) - 0.5) * (p.w - 0.4)
+        hedge.push(paint(new THREE.SphereGeometry(0.06, 8, 6).translate(bx, y + 0.54, -bz).toNonIndexed(), TOY[i % TOY.length]))
+      }
+      group.add(merged(hedge, vertexMat))
+      continue
+    }
+    if (p.kind !== 'lighthouse') continue
+    const y = H.height(p.x, p.z)
+    const tower = new THREE.Group()
+    tower.position.set(p.x, y, -p.z)
+    const bands = []
+    for (let i = 0; i < 5; i++) bands.push(paint(new THREE.CylinderGeometry(0.5 - (i + 1) * 0.03, 0.5 - i * 0.03, 0.36, 18).translate(0, 0.42 + 0.18 + i * 0.36, 0).toNonIndexed(), i % 2 ? '#fff8ec' : '#e8473f'))
+    tower.add(
+      merged(
+        [
+          // The base: a block either side of the door and a lintel over it.
+          paint(new THREE.BoxGeometry(0.5, 0.42, 0.8).translate(-0.5, 0.21, 0).toNonIndexed(), '#fff8ec'),
+          paint(new THREE.BoxGeometry(0.5, 0.42, 0.8).translate(0.5, 0.21, 0).toNonIndexed(), '#fff8ec'),
+          paint(new THREE.BoxGeometry(0.6, 0.14, 0.8).translate(0, 0.35, 0).toNonIndexed(), '#e8473f'),
+          ...bands,
+          paint(new THREE.CylinderGeometry(0.38, 0.38, 0.08, 18).translate(0, 0.42 + 1.8 + 0.04, 0).toNonIndexed(), '#0b1a36'),
+          paint(new THREE.ConeGeometry(0.4, 0.4, 18).translate(0, 0.42 + 1.8 + 0.42 + 0.2, 0).toNonIndexed(), '#e8473f')
+        ],
+        glossMat
+      )
+    )
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.34, 16).translate(0, 0.42 + 1.8 + 0.25, 0), new THREE.MeshStandardMaterial({ color: '#fff3b0', emissive: '#ffd23f', emissiveIntensity: 0.8, roughness: 0.2 }))
+    tower.add(lamp)
+    lamps.push(lamp)
+    group.add(tower)
   }
 
   // The toys.
@@ -191,6 +240,7 @@ export function buildMiniHole(H) {
     update(clock) {
       const states = moversAt(H, clock)
       toys.forEach((t, i) => t.pose(states[i]))
+      for (const l of lamps) l.material.emissiveIntensity = 0.6 + 0.4 * Math.sin(clock * 2.4)
     }
   }
 }

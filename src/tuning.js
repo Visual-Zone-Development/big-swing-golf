@@ -222,6 +222,7 @@ export const TUNING = {
     range: 8, // m on the flat for a full bar, when the hole doesn't say
     maxTime: 40, // s: a roll ends after this long whatever happens
     rollSpeed: 1, // played back at real time, so the toys on screen move with the ball
+    clockRate: 1, // the toys' clock between putts runs at this rate (the tests hold it still with 0)
     strokes: 6, // after this many on a hole it's picked up, scoring one more
     aimMax: 180 // aim anywhere: a bank shot can go any way
   },

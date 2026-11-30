@@ -20,8 +20,14 @@ import { TUNING } from './tuning.js'
 import { meetCup } from './putting.js'
 
 const G_ACC = 9.81
-/** Where the holes sit: on the range's fairway, left of the tee, clear of the practice green. */
-export const MINI_ORIGIN = { x: -14, z: 4 }
+/**
+ * Where the holes sit: on a boardwalk deck on the range's right, by the beach huts, between the
+ * 50- and 100-yard boards (each hole in turn, on the same spot: only the one being played is shown).
+ */
+export const MINI_ORIGIN = { x: 31, z: 50 }
+/** The boardwalk's ground (game space): the range keeps its tufts, bushes and flowers off it. */
+export const MINI_PARK = { x0: MINI_ORIGIN.x - 4.5, x1: MINI_ORIGIN.x + 4.5, z0: MINI_ORIGIN.z - 2, z1: MINI_ORIGIN.z + 16 }
+export const inMiniPark = (x, z) => x > MINI_PARK.x0 && x < MINI_PARK.x1 && z > MINI_PARK.z0 && z < MINI_PARK.z1
 
 const inPoly = (x, z, poly) => {
   let inside = false
@@ -128,6 +134,7 @@ export function placeHole(def, origin = MINI_ORIGIN, M = TUNING.mini) {
     water: (def.water ?? []).map((e) => ({ ...e, ...P(e) })),
     tunnels: (def.tunnels ?? []).map((t) => ({ ...t, a: P(t.a), b: P(t.b), ua: unit(t.a.dir), ub: unit(t.b.dir), r: t.r ?? M.tunnelMouth })),
     movers: (def.movers ?? []).map((m) => ({ ...m, ...(m.x !== undefined ? P(m) : {}), ...(m.a ? { a: P(m.a), b: P(m.b) } : {}) })),
+    props: (def.props ?? []).map((p) => ({ ...p, ...P(p) })), // what stands on it, for the look (a lighthouse)
     height,
     onHole,
     surface: (x, z) => (onHole(x, z) ? 'green' : 'off'),

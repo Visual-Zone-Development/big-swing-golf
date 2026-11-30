@@ -15,6 +15,7 @@ import { GREEN, greenReach, puttHeight, slopeAt } from './putting.js'
 import { createTufts, grassMaterial, grassUVs, setGrassDetail } from './grass.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { createSea } from './sea.js'
+import { inMiniPark } from './minigolf.js'
 import { createGulls } from './gulls.js'
 import { clothMaterial, pennantGeometry } from './cloth.js'
 import { bushGeometry, lodInstances, palmGeometry, swayMaterial, treeGeometry, wind } from './flora.js'
@@ -184,7 +185,8 @@ export function createScenery(scene) {
   }
   // Trees: one in five is in flower (the coral accent); bushes likewise. Palms sway and flutter.
   // Each kind has a detailed and a cheap version (flora.js): only what's near the camera is detailed.
-  const placed = (list, f) => list.map(([x, z, sc, r]) => ({ x, y: groundHeight(x, z) - 0.1, z: -z, s: sc, r: r ?? rand() * 6 })).filter(f ?? (() => true))
+  // (Nothing grows on the mini golf boardwalk: filtered after placing, so the rest stay where they were.)
+  const placed = (list, f) => list.map(([x, z, sc, r]) => ({ x, y: groundHeight(x, z) - 0.1, z: -z, s: sc, r: r ?? rand() * 6 })).filter(f ?? (() => true)).filter((it) => !inMiniPark(it.x, -it.z))
   const treeMat = swayMaterial({ from: 3, to: 8.5, amp: 0.14 })
   const isFlowering = (_, i) => i % 5 === 2
   const bushMat = swayMaterial({ from: 0.3, to: 1.6, amp: 0.03 })
@@ -203,7 +205,7 @@ export function createScenery(scene) {
     lodInstances(scene, { items: placed(bushes, (b, i) => i % 3 === 1), hi: bushGeometry({ seed: 2, flowering: true }), lo: bushGeometry({ seed: 2, flowering: true, detail: 'low' }), mat: bushMat, tints: ['#ffffff', '#f2ffe4'], near: 45, lightShare: 0 })
   ]
   flora.forEach((f) => f.update(null))
-  const flowerMesh = instance(scene, blossomGeometry(), flowers.map(([x, z]) => ({ x, z, s: 0.6 + rand() * 0.5, y: 0.18, r: rand() * 6 })), ['#ff7fae', '#ffe066', '#ffffff', '#c39bff', '#ff9a5a'], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide }))
+  const flowerMesh = instance(scene, blossomGeometry(), flowers.map(([x, z]) => ({ x, z, s: 0.6 + rand() * 0.5, y: 0.18, r: rand() * 6 })).filter((f) => !inMiniPark(f.x, f.z)), ['#ff7fae', '#ffe066', '#ffffff', '#c39bff', '#ff9a5a'], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide }))
 
   // ---- the lighthouse point ----------------------------------------------------------------------
   const point = new THREE.Group()
@@ -447,7 +449,7 @@ export function createScenery(scene) {
   // The course being played at start-up (Seaside unless another was picked last time), built now so
   // the title's view behind the range is whole. Its tufts carry on from the range's random numbers.
   setCourse(DEF, tuftRand, startLand)
-  const tufts = createTufts(tuftItems)
+  const tufts = createTufts(tuftItems.filter((t) => !inMiniPark(t.x, t.z)))
   scene.add(tufts.mesh)
   // Round the putting green's fringe (hidden with the green).
   const fringeItems = []

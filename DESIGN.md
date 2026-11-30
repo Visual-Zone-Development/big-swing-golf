@@ -153,10 +153,47 @@ flowchart LR
     next -->|no| results["Results: totals, n/10 called, calledBest"]
 ```
 
-## Mini golf: the engine
-Mini golf is the putting green's stroke and roll on toy holes (0.18.0: the engine and four test holes; the first real course is next). For now it's in *What are we playing?* only with `?minigolf` in the address.
+## Mini golf: the Boardwalk
+**Mini golf** in *What are we playing?* (0.19.0) is **the Boardwalk**: nine toy holes on a wooden boardwalk on the range's right, by the beach huts, between the 50- and 100-yard boards (`BOARDWALK` in `src/minigolf-holes.js`). Every hole sits on the same spot and only the one being played is shown; the range keeps its tufts, bushes and flowers off the boardwalk (`MINI_PARK`). Par 26.
 
-- **A hole is data** (`src/minigolf-holes.js`, metres from the hole's origin, z up the hole): its `outline` (walls all round) and more `walls` inside, `tee`, `cup`, the line it's aimed up from the tee (`aim`), how far a full bar rolls on the flat (`range`), and its pieces: `ramps`, raised or sunken `levels`, `tunnels`, `movers`, `sand` and `water`. `placeHole()` puts it in the world (on the range's fairway, left of the tee, clear of the practice green) and gives it a surface (`height`, `surface`, `reach`) that stands in for a green (`green.js`), so the putting code (the read of feet and slope, the cup, the golfer's stance, the camera) works on it as on any green.
+| Hole | Par | What's on it |
+|---|---|---|
+| 1 **Straight Away** | 2 | A straight lane: the warm-up |
+| 2 **Bank On It** | 2 | Up a lane into an angled bumper in the corner, and off it along the top to the cup (a dogleg off a bank) |
+| 3 **Ramp Up** | 3 | Firm enough up the ramp onto the raised deck, or it rolls back to your feet |
+| 4 **Pipe Dream** | 3 | A wall right across: in the pipe on the right, out on the left |
+| 5 **Windmill** | 3 | Through the gap under the windmill, between its blades |
+| 6 **Fork in the Road** | 3 | A hedge splits it: the short way left squeezes past a pond, the safe way right is longer (sand by the cup) |
+| 7 **Gatekeeper** | 3 | A gate slides open and shut across the gap: wait for it |
+| 8 **Step Down** | 3 | Two levels: off the end of the top deck and down onto the green below |
+| 9 **Lighthouse** | 4 | The finisher: up onto the pier, past the spinning bar and through the lighthouse's door |
+
+- **Every hole can be holed in one:** each keeps its `ace` (a line, a pace a full bar can give, a moment on the hole's clock), and the tests play each one in. **None traps a ball:** a test player (`tests/mini-robot.mjs`) that knows how far every spot is from the cup the way a ball must go (round walls, up ramps but not up a step, down a drop, through a pipe) holes out within the stroke limit from the tee and from wherever random putts stop.
+- **A hole in one** is its own moment: *Hole in one!* (*Windmill in one!* under it), a fanfare, a big burst of confetti from the cup in the player's colour, everyone cheering, the camera jolting, a long buzz on the phone, and the moment holds 4.8 s instead of 3.2.
+- **The look:** each hole on a boardwalk of planks; a red-and-white lighthouse with a glowing lamp over the last hole's door; a hedge with blossoms in a wooden planter filling Fork in the Road's middle.
+- **The rules** are the engine's (below): farthest from the cup putts next, up to 6 strokes a hole (picked up, scoring 7), a penalty for water or off the hole, a scorecard against par, a winner, and the best full round per name (`miniBest`). The toys' clock between putts runs at `TUNING.mini.clockRate` (1; the tests hold it still with 0).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Tee: the hole announced (Hole n · name · par)
+    Tee --> Putt: everyone putts from the tee in seat order
+    Putt --> Putt: the farthest from the cup putts next
+    Putt --> Holed: in (in one: the hole-in-one moment)
+    Putt --> Penalty: in the water or off the hole (+1)
+    Penalty --> Putt: again from where it was putted
+    Putt --> PickedUp: 6 strokes and not in (scores 7)
+    Holed --> Putt: others still out
+    PickedUp --> Putt: others still out
+    Holed --> NextHole: everyone in
+    PickedUp --> NextHole: everyone in
+    NextHole --> Tee: holes 2–9
+    NextHole --> Scorecard: after hole 9 (winner, bests)
+```
+
+## Mini golf: the engine
+Mini golf is the putting green's stroke and roll on toy holes (0.18.0). The engine's own four test holes, one or two pieces each, replace the Boardwalk with `?minigolf` in the address.
+
+- **A hole is data** (`src/minigolf-holes.js`, metres from the hole's origin, z up the hole): its `outline` (walls all round) and more `walls` inside, `tee`, `cup`, the line it's aimed up from the tee (`aim`), how far a full bar rolls on the flat (`range`), and its pieces: `ramps`, raised or sunken `levels`, `tunnels`, `movers`, `sand` and `water`. `placeHole()` puts it in the world (on the boardwalk by the beach huts, `MINI_ORIGIN`) and gives it a surface (`height`, `surface`, `reach`) that stands in for a green (`green.js`), so the putting code (the read of feet and slope, the cup, the golfer's stance, the camera) works on it as on any green.
 - **The roll** (`miniRoll()` in `src/minigolf.js`) is the green's: the same friction (the felt is as quick as the green), the slope's pull (5/7 g), and the cup (`meetCup()`, now shared with the green): drawn in when slow and near, lip-outs off the very edge, hops when much too fast. On top of it:
   - **Walls:** every hole is walled all round. A ball bounces off at the mirrored angle: 72% of the speed into the wall comes back, 92% of the speed along it is kept. It moves in steps short enough (a third of its radius) that it can't pass through a wall at any speed; walls are 6 cm thick and the ball meets their face.
   - **Ramps and levels:** the surface rises along a ramp and sits flat on a level. The ball slows going up and runs back down if it hasn't the pace. Walls step up with the surface under them (cut into 25 cm pieces, each 12 cm above the highest surface beside it).
@@ -459,6 +496,8 @@ Club swish, impact crack (brighter and with a chime for a pure full strike), bal
 - `course.test.mjs`: the course (three holes, par 11, on their own ground off the range, each tee on the flat and each pin on its own raised green; every trap lies as sand or water; the sea runs down the right of the first and the bay crosses the second; each hole played with the clubs the game picks: the drive round the first's bend, the carry over the bay and a half swing that splashes, the lay-up and the pitch over the pond; sand stops a ball within a few metres; a round scored over its holes and read against par); a ball onto the hills settles within a few seconds; the hole (par 4, about 290 yards, the pin on a raised green); a good drive finds the fairway and the picked club reaches the green; a slow ball over the cup drops in, a fast one doesn't; farthest plays next (tee in seat order, holed-out and disconnected players skipped); score names and the scoreboard; the club for a distance.
 - `courses.test.mjs`: courses as data: Seaside's ground (every height and lie on a 3.7 × 3.3 m grid over the range and the course) and its shots (every club, face and aim from the range and each tee) match fingerprints taken from 0.17.0, before it was data; every course survives `JSON.stringify` (only data); playing Test Flats swaps the holes, par and ground (flat, no sea) and its patch is `ice`; a drive onto the ice runs more than twice as far as on its fairway; the picker hides the test course without `?testcourse`.
 - `minigolf.test.mjs`: the mini golf engine on its test holes: the holes are only data; over 1,000 putts at every angle and at full pace never pass through a wall (one flying over it off the jump may), and at no moment of any putt does the ball overlap the windmill, the gate or the bar; off a wall at the mirrored angle and slower; up the ramp onto the deck, and a gentle putt rolls back down; off the kicker over the pond with pace, into it without; in the tunnel's mouth and out beyond the wall, while straight up the middle meets the wall; the same putt at the same moment is the same, and timing decides whether it gets past the gate and the windmill (shut about a third of the time) and the bar; sand slows it; water is a penalty.
+- `minigolf.test.mjs` also covers the Boardwalk: nine named holes, par 2 to 4 (26), plain data; every hole's ace drops at a pace a full bar can give; and no hole traps a ball (the test player holes out within the stroke limit from the tee and from where random putts stop, and the cup can be reached from every one of those spots).
+- `tv.test.mjs` also plays the Boardwalk with two phones: mini golf in the picker for everyone, one player aces all nine (each *Hole in one!* with its moment held longer), the other holes out in two, and the round ends on a scorecard (9 and 18), a winner and bests.
 - `tv.test.mjs` also plays mini golf (with `?minigolf`): a phone on the four test holes (aimed up the hole's own line from the tee, a splash and its penalty back on the tee, through the tunnel, a scorecard and a best), and the keyboard's meter, a controller's (a stubbed standard pad) and a mouse flick each taking a putt, with the aim turning past the green's 25°.
 - `courses.test.mjs` also covers Seaside's two routes (front 3: par 11 and the old bests' key; all 9: par 34 and their own, the ground shaped by all nine either way) and the back six: laid out like the front (flat tees, raised greens, traps that lie as traps, two par 3s, three par 4s and a par 5 at lengths for their par) and played as golf (the drive the game sets up finds the fairway, the approach the green). The ground fingerprints now cover the range and the front three (the back six reshape the ground beyond them by design), and the shots that finish there: identical to 0.18.0.
 - `tv.test.mjs` also plays all nine with two phones (the holes in order, the cards, bests under `seaside-all` kept apart from the front 3's), and covers the course picker (the phones' cards, the TV's card with the picture, holes, par and best round, Back, words that fit at every text size), Test Flats built only once it's picked and played through with its own bests, and old round bests carried over to Seaside.

@@ -113,6 +113,12 @@ export function grassMaterial({ vertexColors = false, color = '#ffffff', stripes
   const { map, bump: bumpMap } = detailTextures()
   const m = new THREE.MeshStandardMaterial({ vertexColors, color, map, bumpMap, bumpScale: bump, roughness: 0.93, metalness: 0, side })
   grassMats.push({ m, color: m.color.clone() })
+  // Made after light mode turned the detail off (a course built later): off from the start too.
+  if (!detailOn) {
+    m.map = null
+    m.bumpMap = null
+    m.color.multiplyScalar(DETAIL_MEAN)
+  }
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uPatch = { value: patchTexture() }
     shader.uniforms.uPatchAmt = { value: patch }
@@ -144,6 +150,8 @@ export function grassMaterial({ vertexColors = false, color = '#ffffff', stripes
 }
 
 const grassMats = []
+/** Whether the blade detail is on (light mode turns it off), for grass materials made later. */
+let detailOn = true
 /** How dark the blade detail makes the grass on average (linear), so it can be left out without the grass going pale. */
 const DETAIL_MEAN = 0.86
 /**
@@ -151,6 +159,7 @@ const DETAIL_MEAN = 0.86
  * GPU the detail and bump texture reads cost more than the rest of the ground put together.
  */
 export function setGrassDetail(on) {
+  detailOn = on
   const { map, bump } = detailTextures()
   for (const { m, color } of grassMats) {
     if (Boolean(m.map) === on) continue

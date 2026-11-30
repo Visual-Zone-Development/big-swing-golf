@@ -1105,6 +1105,21 @@ test('Random course: a phone rolls a course, picks 3 holes, enters a friend’s 
   }), { name: 'Course K2W7', key: 'gen-seaside-K2W7-3', par: 11 })
   assert.ok((await t.state(() => window.__game.view.builtCourses())).includes('gen-seaside-K2W7-3'))
   assert.equal(await t.state(() => window.__game.settings.data.course), 'gen-seaside-K2W7-3:all')
+  // Light mode (no GPU here) left out the grass's blade detail on the course built just now too.
+  const grass = await t.page.evaluate(() => new Promise((ok) => {
+    const r = window.__game.view.renderer
+    const render = r.render.bind(r)
+    r.render = (scene, cam) => {
+      r.render = render
+      render(scene, cam)
+      const mats = new Set()
+      scene.traverseVisible((o) => o.material?.customProgramCacheKey?.().startsWith?.('grass-') && mats.add(o.material))
+      ok({ light: window.__game.view.software, grass: mats.size, detailed: [...mats].filter((m) => m.map || m.bumpMap).length })
+    }
+  }))
+  assert.equal(grass.light, true)
+  assert.ok(grass.grass > 0)
+  assert.equal(grass.detailed, 0, 'no grass with the blade detail in light mode')
   assert.deepEqual(t.errors, [])
   await t.page.close()
 })
@@ -1220,7 +1235,7 @@ test('after everyone joins, nobody is thrown onto the range: the phones get “W
   // …and which course: every phone gets the course picker as big cards.
   await t.page.waitForFunction(() => window.__game.state.screen === 'coursePick' && window.__game.party.public.menu?.title === 'Which course?')
   const courses = await t.state(() => window.__game.party.public.menu)
-  assert.deepEqual(courses.items.map((i) => i.id), ['seaside', 'snow', 'volcano', 'back'], 'the test course is only there with ?testcourse')
+  assert.deepEqual(courses.items.map((i) => i.id), ['seaside', 'snow', 'volcano', 'random', 'back'], 'the test course is only there with ?testcourse')
   assert.deepEqual(courses.items.map((i) => [i.label, i.sub, i.icon]).slice(0, 3), [['Seaside', '3 or 9 holes', '🌊'], ['Frostpine', '3 or 9 holes', '❄️'], ['Ember Isle', '3 or 9 holes', '🌋']])
   t.say('p2', { menu: { id: 'seaside' } })
   // …and how many holes.

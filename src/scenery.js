@@ -16,9 +16,10 @@ import { createTufts, grassMaterial, grassUVs, setGrassDetail } from './grass.js
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { createSea } from './sea.js'
 import { inMiniPark } from './minigolf.js'
+import { ventPuffing } from './flight.js'
 import { createGulls } from './gulls.js'
 import { clothMaterial, pennantGeometry } from './cloth.js'
-import { bushGeometry, lodInstances, palmGeometry, swayMaterial, treeGeometry, wind } from './flora.js'
+import { bushGeometry, lodInstances, palmGeometry, pineGeometry, swayMaterial, treeGeometry, wind } from './flora.js'
 
 export const COLORS = {
   skyTop: '#2f86ee',
@@ -35,6 +36,8 @@ export const COLORS = {
   sea: '#1f9fd6',
   tee: '#78d551'
 }
+
+const BASE_COLORS = COLORS // (landMesh's own COLORS may be a course's palette over these)
 
 /** A seeded random number generator, so the scenery is the same every time. */
 function rng(seed) {
@@ -66,6 +69,7 @@ function merged(parts, mat = new THREE.MeshStandardMaterial({ vertexColors: true
 export function createScenery(scene) {
   const end = TUNING.range.length * YD
   const vertexMat = new THREE.MeshStandardMaterial({ vertexColors: true })
+  const before = new Set(scene.children) // (what's added below that isn't a course, the sky, the sea or the clouds is the range's)
 
   // ---- sky ----------------------------------------------------------------------------------------
   const sky = new THREE.Mesh(
@@ -74,9 +78,29 @@ export function createScenery(scene) {
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { top: { value: new THREE.Color(COLORS.skyTop) }, horizon: { value: new THREE.Color(COLORS.skyHorizon) } },
+      // A course's world can add stars and an aurora (setWorld).
+      uniforms: { top: { value: new THREE.Color(COLORS.skyTop) }, horizon: { value: new THREE.Color(COLORS.skyHorizon) }, stars: { value: 0 }, aurora: { value: 0 }, time: { value: 0 } },
       vertexShader: 'varying vec3 p; void main(){ p = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying vec3 p; void main(){ float k = smoothstep(-0.03, 0.45, p.y); gl_FragColor = vec4(mix(horizon, top, k), 1.0); }'
+      fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform float stars; uniform float aurora; uniform float time; varying vec3 p;
+float hash(vec3 q){ return fract(sin(dot(q, vec3(12.9898, 78.233, 45.164))) * 43758.5453); }
+void main(){
+  float k = smoothstep(-0.03, 0.45, p.y);
+  vec3 c = mix(horizon, top, k);
+  if (stars > 0.0) {
+    vec3 q = floor(p * 380.0);
+    float h = hash(q);
+    c += vec3(step(0.9972, h) * smoothstep(0.06, 0.4, p.y) * stars * (0.65 + 0.35 * sin(time * 2.0 + h * 50.0)));
+  }
+  if (aurora > 0.0) {
+    // Soft curtains: a band above the horizon, rippling slowly, green fading to violet at the top.
+    float band = smoothstep(0.12, 0.26, p.y) * (1.0 - smoothstep(0.3, 0.62, p.y));
+    float wave = 0.5 + 0.5 * sin(p.x * 7.0 + p.z * 3.0 + time * 0.25 + 2.0 * sin(p.z * 5.0 + time * 0.1));
+    float fold = 0.55 + 0.45 * sin(p.x * 23.0 + p.z * 11.0 + time * 0.4);
+    vec3 col = mix(vec3(0.2, 1.0, 0.6), vec3(0.6, 0.35, 1.0), smoothstep(0.3, 0.55, p.y));
+    c += col * aurora * band * wave * fold * 0.42;
+  }
+  gl_FragColor = vec4(c, 1.0);
+}`
     })
   )
   scene.add(sky)
@@ -90,7 +114,7 @@ export function createScenery(scene) {
   // The course's land is its own mesh, built with the rest of the course (buildCourse); the one
   // played at start-up has its land built here, as the range's is (it's the costliest piece).
   // (Built later, after the rest of the scenery, it takes over twice as long in the browser.)
-  const startLand = landMesh(1000, 762, 200, 152, 0, -439)
+  const startLand = landMesh(1000, 762, 200, 152, 0, -439, DEF.palette)
 
   // The fairway: a fan, mown in stripes every 10 yards, rounded at both ends.
   const fw = new THREE.Shape()
@@ -287,7 +311,7 @@ export function createScenery(scene) {
     const m = new THREE.Matrix4()
     const place = (geo, h, x, y, z) => {
       const turn = -Math.atan2(h.cup.x - h.tee.x, h.cup.z - h.tee.z)
-      m.makeRotationY(turn).setPosition(h.tee.x, 0, -h.tee.z)
+      m.makeRotationY(turn).setPosition(h.tee.x, landHeight(h.tee.x, h.tee.z), -h.tee.z) // (a lifted hole's tee is up its slope)
       return geo.clone().translate(x, y, z).applyMatrix4(m)
     }
     for (const h of holes) {
@@ -412,7 +436,7 @@ export function createScenery(scene) {
   }
   function buildCourse(def, rand, land = null) {
     const group = new THREE.Group()
-    group.add(land ?? landMesh(1000, 762, 200, 152, 0, -439))
+    group.add(land ?? landMesh(1000, 762, 200, 152, 0, -439, def.palette))
     const courseFlora = courseScenery(group, mats, def)
     group.add(teeBoxes(def.holes))
     // Each green; its grid and downhill arrows (its read) only show on the hole being played.
@@ -424,7 +448,7 @@ export function createScenery(scene) {
     // Tufts round each green (none on a green, a tee or in a trap).
     const items = []
     const ownTuft = (x, z) => !mown(x, z) && items.push({ x, z, y: groundHeight(x, z), s: 0.75 + rand() * 0.6, r: rand() * Math.PI, color: roughTones[Math.floor(rand() * roughTones.length)] })
-    for (let i = 0; i < 500 * def.holes.length; i++) {
+    for (let i = 0; i < (def.dressing?.tufts === false ? 0 : 500 * def.holes.length); i++) {
       const G = def.holes[i % def.holes.length].green
       const a = rand() * Math.PI * 2
       const e = 1 + G.fringe * (1.05 + rand() * 1.4)
@@ -433,7 +457,7 @@ export function createScenery(scene) {
     const courseTufts = createTufts(items)
     group.add(courseTufts.mesh)
     scene.add(group)
-    const built = { def, group, flora: courseFlora, tufts: courseTufts, huts: false, greens }
+    const built = { def, group, flora: courseFlora, tufts: courseTufts, huts: false, greens, steam: courseFlora.steam ?? [] }
     addHuts(built)
     return built
   }
@@ -463,10 +487,71 @@ export function createScenery(scene) {
   const fringeTufts = createTufts(fringeItems)
   putting.add(fringeTufts.mesh)
 
+  // ---- the range as one group, and the world it sits in --------------------------------------------
+  // Another place (a course's `world` with range: false) hides the whole range, the sea and the
+  // resort's props with it, and lays a far ground disk to the horizon in its own colour.
+  const range = new THREE.Group()
+  for (const o of [...scene.children]) {
+    if (before.has(o) || o === sky || o === sea.mesh || o === clouds.mesh || [...courses.values()].some((c) => c.group === o)) continue
+    range.add(o)
+  }
+  scene.add(range)
+  const farGround = new THREE.Mesh(new THREE.CircleGeometry(3000, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1 }))
+  farGround.position.y = -0.4
+  farGround.receiveShadow = true
+  farGround.visible = false
+  scene.add(farGround)
+  // Falling snow (a course's world with snow): a box of flakes that follows the camera.
+  const FLAKES = 2400
+  const flakeGeo = new THREE.BufferGeometry()
+  const flakePos = new Float32Array(FLAKES * 3)
+  const flakeRand = rng(5)
+  for (let i = 0; i < FLAKES; i++) flakePos.set([(flakeRand() - 0.5) * 80, flakeRand() * 30, (flakeRand() - 0.5) * 80], i * 3)
+  flakeGeo.setAttribute('position', new THREE.BufferAttribute(flakePos, 3))
+  const snow = new THREE.Points(flakeGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.16, transparent: true, opacity: 0.9, depthWrite: false }))
+  snow.frustumCulled = false
+  snow.visible = false
+  scene.add(snow)
+  let world = null
+  /** The default world: Seaside's (the resort's own sky, haze, sea and range). */
+  const DEFAULT_WORLD = { sky: { top: COLORS.skyTop, horizon: COLORS.skyHorizon, stars: 0, aurora: 0 }, fog: { color: COLORS.skyHorizon, near: 150, far: 950 }, sea: true, range: true, clouds: true, snow: false }
+
   let clock = 0
   return {
     greens,
     putting,
+    /** The range and everything on it, as one group (addProps puts the beach huts and rocks in it). */
+    range,
+    /**
+     * Another place's sky, haze, sea and ground (a course's `world`; null for Seaside's). Its light
+     * is lighting.js's setWorld, its music sfx.js's.
+     */
+    setWorld(w) {
+      world = w
+      const W = { ...DEFAULT_WORLD, ...(w ?? {}), sky: { ...DEFAULT_WORLD.sky, ...(w?.sky ?? {}) }, fog: { ...DEFAULT_WORLD.fog, ...(w?.fog ?? {}) } }
+      sky.material.uniforms.top.value.set(W.sky.top)
+      sky.material.uniforms.horizon.value.set(W.sky.horizon)
+      sky.material.uniforms.stars.value = W.sky.stars
+      sky.material.uniforms.aurora.value = W.sky.aurora
+      scene.fog.color.set(W.fog.color)
+      scene.fog.near = W.fog.near
+      scene.fog.far = W.fog.far
+      range.visible = W.range !== false
+      sea.mesh.visible = W.sea !== false
+      sea.setOpen(W.sea === 'open') // out to sea in every direction: deep water, no shore
+      clouds.mesh.visible = W.clouds !== false
+      farGround.visible = W.range === false
+      if (W.ground) farGround.material.color.set(W.ground)
+      snow.visible = Boolean(W.snow)
+    },
+    /** What the world is now (null: Seaside's), for the tests. */
+    get world() {
+      return world
+    },
+    /** What's showing (for the tests): the range, the sea, falling snow, the stars, the haze's reach. */
+    get worldState() {
+      return { range: range.visible, sea: sea.mesh.visible, snow: snow.visible, stars: sky.material.uniforms.stars.value, fogFar: scene.fog.far }
+    },
     /** The putting modes: show the putting green in front of the tee. */
     setPutting(on) {
       putting.visible = on
@@ -506,13 +591,30 @@ export function createScenery(scene) {
      * sea, boats bob, the lit green's flag glows, the called green's beacon pulses, the lighthouse
      * lamp pulses.
      */
-    update(dt, lit = -1, camera = null, called = -1, look = null) {
+    update(dt, lit = -1, camera = null, called = -1, look = null, ventClock = 0) {
+      for (const v of active.steam) v.update(ventClock)
       clock += dt
       flora.forEach((f) => f.update(camera, look))
       active.flora.forEach((f) => f.update(camera, look))
       wind.value = clock
       sea.update(dt)
       clouds.update(clock)
+      sky.material.uniforms.time.value = clock
+      if (snow.visible && camera) {
+        // The flakes drift down and sideways, wrapping round a box that follows the camera.
+        snow.position.set(Math.floor(camera.x / 80) * 80, 0, Math.floor(camera.z / 80) * 80)
+        const pos = flakeGeo.attributes.position
+        const n = light ? FLAKES / 3 : FLAKES // light mode: a third of the flakes
+        flakeGeo.setDrawRange(0, n)
+        for (let i = 0; i < n; i++) {
+          let y = pos.getY(i) - dt * (1.1 + (i % 7) * 0.12)
+          if (y < 0) y += 30
+          pos.setY(i, y)
+          pos.setX(i, pos.getX(i) + Math.sin(clock * 0.7 + i) * dt * 0.3)
+        }
+        pos.needsUpdate = true
+        snow.position.y = 0
+      }
       gulls.update(dt)
       tufts.update(dt)
       active.tufts.update(dt)
@@ -549,7 +651,8 @@ export function createScenery(scene) {
  * A big piece of ground, w × d metres centred on game (cx, cz), coloured by what it is: grass,
  * the hills by their height, sand, the wet edge, and the seabed fading into the sea's blue.
  */
-function landMesh(w, d, sw, sd, cx, cz) {
+function landMesh(w, d, sw, sd, cx, cz, palette = null) {
+  const COLORS = { ...BASE_COLORS, ...(palette ?? {}) } // a course's own ground colours (the snow course's whites)
   const land = new THREE.PlaneGeometry(w, d, sw, sd)
   land.rotateX(-Math.PI / 2) // now x right, y up, z toward the camera (three space)
   const pos = land.attributes.position
@@ -688,6 +791,16 @@ function courseScenery(scene, mats, def) {
   const HOLES = def.holes
   const dress = def.dressing ?? {}
   const rand = rng(53)
+  // A course with holes played downhill (`lift`): its mown ground, traps and ponds are laid on the
+  // land's own height, the fairways cut finer so they follow it. (Seaside's is level: unchanged.)
+  const lifted = HOLES.some((h) => h.lift)
+  const drape = (g) => {
+    if (!lifted) return g
+    const p = g.attributes.position
+    for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + landHeight(p.getX(i), -p.getZ(i)))
+    g.computeVertexNormals()
+    return g
+  }
   // Fairways: a ribbon along each hole's line, round at the ends and the bend; an apron round each green.
   const mownParts = []
   for (const h of HOLES) {
@@ -695,17 +808,17 @@ function courseScenery(scene, mats, def) {
       const a = h.fairway[i]
       const b = h.fairway[i + 1]
       const len = Math.hypot(b.x - a.x, b.z - a.z)
-      const strip = new THREE.PlaneGeometry(FAIRWAY_HALF * 2, len).rotateX(-Math.PI / 2)
+      const strip = new THREE.PlaneGeometry(FAIRWAY_HALF * 2, len, lifted ? 8 : 1, lifted ? Math.ceil(len / 4) : 1).rotateX(-Math.PI / 2)
       // The strip runs along three −z (game +z); turn it onto the line from a to b.
       strip.rotateY(-Math.atan2(b.x - a.x, b.z - a.z))
-      mownParts.push(strip.translate((a.x + b.x) / 2, 0.012, -(a.z + b.z) / 2))
+      mownParts.push(drape(strip.translate((a.x + b.x) / 2, 0.012, -(a.z + b.z) / 2)))
     }
-    for (const p of h.fairway) mownParts.push(groundEllipse({ x: p.x, z: p.z, rx: FAIRWAY_HALF, rz: FAIRWAY_HALF }, 0.012))
-    mownParts.push(groundEllipse({ x: h.green.x, z: h.green.z, rx: h.green.rx * APRON, rz: h.green.rz * APRON }, 0.012))
+    for (const p of h.fairway) mownParts.push(drape(groundEllipse({ x: p.x, z: p.z, rx: FAIRWAY_HALF, rz: FAIRWAY_HALF }, 0.012)))
+    mownParts.push(drape(groundEllipse({ x: h.green.x, z: h.green.z, rx: h.green.rx * APRON, rz: h.green.rz * APRON }, 0.012)))
   }
   const mownGeo = mergeGeometries(mownParts.map((g) => g.toNonIndexed()))
   grassUVs(mownGeo)
-  const mown = new THREE.Mesh(mownGeo, grassMaterial({ color: COLORS.fairway, stripes: true, stripe: 9, patch: 0.14, bump: 0.6 }))
+  const mown = new THREE.Mesh(mownGeo, grassMaterial({ color: def.palette?.fairway ?? COLORS.fairway, stripes: true, stripe: 9, patch: 0.14, bump: 0.6 }))
   mown.receiveShadow = true
   scene.add(mown)
 
@@ -718,8 +831,8 @@ function courseScenery(scene, mats, def) {
     for (const e of h.sand) {
       sandParts.push(trapFill(e, 0.05))
       lipParts.push(trapLip(e, [
-        { grow: 0, y: 0.05, color: '#d8bd78' }, // the sand's shaded face
-        { grow: 0.3, y: 0.3, color: '#e9d596' },
+        { grow: 0, y: 0.05, color: def.palette?.bunkerLip?.[0] ?? '#d8bd78' }, // the sand's shaded face (the volcano's ash)
+        { grow: 0.3, y: 0.3, color: def.palette?.bunkerLip?.[1] ?? '#e9d596' },
         { grow: 0.55, y: 0.42, color: '#63b83f' }, // the crest of the lip, in grass
         { grow: 1.1, y: 0.26, color: '#58ad3a' },
         { grow: 2, y: 0.012, color: COLORS.rough }
@@ -736,32 +849,40 @@ function courseScenery(scene, mats, def) {
   }
   const flat = (parts, mat) => {
     if (!parts.length) return
-    const m = new THREE.Mesh(mergeGeometries(parts), mat)
+    const m = new THREE.Mesh(drape(mergeGeometries(parts)), mat)
     m.receiveShadow = true
     scene.add(m)
   }
-  flat(sandParts, new THREE.MeshStandardMaterial({ color: '#ffffff', map: sandTexture(), roughness: 1 }))
+  flat(sandParts, new THREE.MeshStandardMaterial({ color: def.palette?.bunker ?? '#ffffff', map: sandTexture(), roughness: 1 }))
   flat(lipParts, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }))
   flat(waterParts, new THREE.MeshStandardMaterial({ color: COLORS.sea, roughness: 0.12, metalness: 0.05 }))
-  // The course's own lies: each patch a flat pool in its lie's colour, with a soft rim.
+  // The course's own lies: each patch a flat pool in its lie's colour, with a soft rim. A lie that
+  // glows (the volcano's lava) is its own mesh, lit from within, with a rim of black rock.
   const patchParts = []
+  const glowParts = []
   for (const h of HOLES) {
     for (const e of h.patches ?? []) {
-      const color = new THREE.Color(def.lies?.[e.lie]?.color ?? '#ffffff')
+      const own = def.lies?.[e.lie] ?? {}
+      const color = new THREE.Color(own.color ?? '#ffffff')
       const g = trapFill(e, 0.03)
       g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, () => [color.r, color.g, color.b]).flat(), 3))
-      patchParts.push(g)
-      patchParts.push(trapLip(e, [
+      ;(own.glow ? glowParts : patchParts).push(g)
+      patchParts.push(trapLip(e, own.glow ? [
+        { grow: 0, y: 0.03, color: '#2e2a2e' },
+        { grow: 0.8, y: 0.35, color: '#3a3438' },
+        { grow: 1.8, y: 0.012, color: COLORS.rough }
+      ] : [
         { grow: 0, y: 0.03, color: color.clone().lerp(new THREE.Color('#ffffff'), 0.4) },
         { grow: 1.2, y: 0.012, color: COLORS.rough }
       ]))
     }
   }
   flat(patchParts, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.05 }))
+  flat(glowParts, new THREE.MeshStandardMaterial({ vertexColors: true, emissive: '#ff5a10', emissiveIntensity: 1.6, roughness: 0.6 }))
 
   // Trees: thick on the hills, a loose line down each side of the third hole's valley, a few
   // elsewhere. Palms along the shore. Nothing on the mown ground or in a trap.
-  const clear = (x, z, room) => ['rough', 'hill'].includes(lieAt(x, z)) && HOLES.every((h) => greenReach(x, z, h.green) > APRON + 0.5 && Math.hypot(x - h.tee.x, z - h.tee.z) > room && [...h.sand, ...h.water, ...(h.patches ?? [])].every((e) => ellipseReach(x, z, e) > 1.5))
+  const clear = (x, z, room) => ['rough', 'hill', def.lieMap?.rough, def.lieMap?.hill].includes(lieAt(x, z)) && HOLES.every((h) => greenReach(x, z, h.green) > APRON + 0.5 && Math.hypot(x - h.tee.x, z - h.tee.z) > room && [...h.sand, ...h.water, ...(h.patches ?? [])].every((e) => ellipseReach(x, z, e) > 1.5))
   const trees = []
   const palms = []
   const bushes = []
@@ -790,6 +911,16 @@ function courseScenery(scene, mats, def) {
       }
     }
   }
+  // Palms scattered across an island course (`dressing.scatterPalms`).
+  for (let i = 0; i < (dress.scatterPalms ?? 0); i++) {
+    const [x, z] = [-480 + rand() * 960, -90 - rand() * 720]
+    if (clear(x, z, 12)) palms.push([x, z, 0.85 + rand() * 0.35, rand() * Math.PI * 2])
+  }
+  // Scattered across the open ground (`dressing.scatter`: how many), wherever there's room.
+  for (let i = 0; i < (dress.scatter ?? 0); i++) {
+    const [x, z] = [-480 + rand() * 960, -90 - rand() * 720]
+    if (clear(x, z, 14)) trees.push([x, z, 0.8 + rand() * 0.6])
+  }
   // Far hills to the west and south: scattered trees closing the view.
   for (let i = 0; i < (dress.farTrees ? 160 : 0); i++) {
     const [x, z] = [-520 + rand() * 520, -760 + rand() * 660]
@@ -811,14 +942,30 @@ function courseScenery(scene, mats, def) {
   // Detailed near the camera, cheap further away (flora.js); one in five trees and bushes in flower.
   const placed = (list, f) => list.map(([x, z, sc, r]) => ({ x, y: groundHeight(x, z) - 0.1, z: -z, s: sc, r: r ?? rand() * 6 })).filter(f ?? (() => true))
   const flowering = (_, i) => i % 5 === 2
-  const flora = [
+  // A snowy course's trees are pines, and it has no bushes (`dressing.trees`, `dressing.bushes`).
+  if (dress.bushes === false) bushes.length = 0
+  const flora = dress.trees === 'pine' ? [lodInstances(scene, { items: placed(trees), hi: pineGeometry({ seed: 1 }), lo: pineGeometry({ seed: 1, detail: 'low' }), mat: mats.treeMat, tints: ['#ffffff', '#eef6ff', '#f4fff0'], lightShare: 0.6 })] : []
+  if (dress.trees !== 'pine') flora.push(
     lodInstances(scene, { items: placed(trees, (t, i) => !flowering(t, i)), hi: treeGeometry({ seed: 3 }), lo: treeGeometry({ seed: 3, detail: 'low' }), mat: mats.treeMat, tints: ['#ffffff', '#ecffdf', '#fff6dc', '#e2f7ff'], lightShare: 0.6 }),
     lodInstances(scene, { items: placed(trees, flowering), hi: treeGeometry({ seed: 2, flowering: true }), lo: treeGeometry({ seed: 2, flowering: true, detail: 'low' }), mat: mats.treeMat, tints: ['#ffffff', '#f4ffe8'], lightShare: 0.6 }),
     lodInstances(scene, { items: placed(palms), hi: palmGeometry(), lo: palmGeometry({ detail: 'low' }), mat: mats.palmMat, tints: ['#ffffff', '#f2ffe6', '#fffbe8'] }),
     lodInstances(scene, { items: placed(bushes, (b, i) => i % 3 !== 1), hi: bushGeometry({ seed: 1 }), lo: bushGeometry({ seed: 1, detail: 'low' }), mat: mats.bushMat, tints: ['#ffffff', '#ecffe4', '#f4ffd8'], near: 45, lightShare: 0 }),
     lodInstances(scene, { items: placed(bushes, (b, i) => i % 3 === 1), hi: bushGeometry({ seed: 2, flowering: true }), lo: bushGeometry({ seed: 2, flowering: true, detail: 'low' }), mat: mats.bushMat, tints: ['#ffffff', '#f2ffe4'], near: 45, lightShare: 0 })
-  ]
+  )
   flora.forEach((f) => f.update(null))
+
+  if (dress.lanterns) scene.add(lanterns(HOLES))
+  if (dress.volcano) scene.add(volcano(dress.volcano))
+  for (const b of dress.bridges ?? []) scene.add(bridge(b))
+  if (dress.rocks) scene.add(blackRocks(HOLES, dress.rocks, rand, clear))
+  const steam = HOLES.flatMap((h) => h.vents ?? []).map((v) => {
+    const vent = steamVent(v)
+    scene.add(vent.group)
+    return vent
+  })
+  flora.steam = steam
+  if (dress.lodge) scene.add(lodge(dress.lodge))
+  if (dress.skiLift) scene.add(skiLift(dress.skiLift))
 
   // The lighthouse on the headland's tip, on a low rocky base.
   if (dress.lighthouse) {
@@ -1140,7 +1287,7 @@ function addClouds(scene) {
   }
   place(0)
   scene.add(mesh)
-  return { update: place }
+  return { mesh, update: place }
 }
 
 // ---- the resort's props (shared/resort: Meshy models) --------------------------------------------
@@ -1212,7 +1359,7 @@ export async function addProps(scene, base, scenery = null) {
   inst.castShadow = true
   inst.receiveShadow = true
   group.add(inst)
-  scene.add(group)
+  ;(scenery?.range ?? scene).add(group) // the range's (hidden with it in another place)
   return group
 }
 
@@ -1263,4 +1410,213 @@ vec3 hsHsv2rgb(vec3 c) {
   }
   m.customProgramCacheKey = () => `hue-${fromHue}-${color}`
   return m
+}
+
+// ---- the snow course's dressing (0.19.0) -----------------------------------------------------------
+
+const warm = () => new THREE.MeshStandardMaterial({ color: '#ffe2a0', emissive: '#ffb347', emissiveIntensity: 2.2, roughness: 0.4 })
+
+/** Lanterns either side of each fairway, every 26 m: a dark post and a glowing lamp. Two meshes. */
+function lanterns(holes) {
+  const posts = []
+  const lamps = []
+  for (const h of holes) {
+    const line = [h.tee, ...h.fairway.slice(1, -1), { x: h.green.x, z: h.green.z }]
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i]
+      const b = line[i + 1]
+      const len = Math.hypot(b.x - a.x, b.z - a.z)
+      const [nx, nz] = [(b.z - a.z) / len, -(b.x - a.x) / len]
+      for (let d = 14; d < len - 10; d += 26) {
+        for (const side of [-1, 1]) {
+          const x = a.x + ((b.x - a.x) * d) / len + nx * side * (FAIRWAY_HALF + 3)
+          const z = a.z + ((b.z - a.z) * d) / len + nz * side * (FAIRWAY_HALF + 3)
+          const y = groundHeight(x, z)
+          posts.push(new THREE.CylinderGeometry(0.06, 0.09, 1.4, 6).translate(x, y + 0.7, -z))
+          posts.push(new THREE.ConeGeometry(0.22, 0.18, 6).translate(x, y + 1.72, -z))
+          lamps.push(new THREE.BoxGeometry(0.24, 0.3, 0.24).translate(x, y + 1.5, -z))
+        }
+      }
+    }
+  }
+  const g = new THREE.Group()
+  if (!posts.length) return g
+  g.add(new THREE.Mesh(mergeGeometries(posts.map((p) => p.toNonIndexed())), new THREE.MeshStandardMaterial({ color: '#2a2f45', roughness: 0.6 })))
+  g.add(new THREE.Mesh(mergeGeometries(lamps), warm()))
+  return g
+}
+
+/** A log lodge (the snow course's clubhouse): snow on its roof, windows glowing warm, a chimney. */
+function lodge({ x, z, rot = 0 }) {
+  const g = new THREE.Group()
+  g.position.set(x, groundHeight(x, z), -z)
+  g.rotation.y = rot
+  const logs = []
+  for (let i = 0; i < 9; i++) logs.push([new THREE.CylinderGeometry(0.28, 0.28, 18, 8).rotateZ(Math.PI / 2).translate(0, 0.3 + i * 0.52, 5.4), i % 2 ? '#8a5a34' : '#7a4e2c'], [new THREE.CylinderGeometry(0.28, 0.28, 18, 8).rotateZ(Math.PI / 2).translate(0, 0.3 + i * 0.52, -5.4), '#7a4e2c'], [new THREE.CylinderGeometry(0.28, 0.28, 11, 8).rotateX(Math.PI / 2).translate(8.7, 0.3 + i * 0.52, 0), '#8a5a34'], [new THREE.CylinderGeometry(0.28, 0.28, 11, 8).rotateX(Math.PI / 2).translate(-8.7, 0.3 + i * 0.52, 0), '#8a5a34'])
+  g.add(merged(logs))
+  // The roof under snow, a chimney, and the windows (warm, glowing).
+  g.add(merged([
+    [new THREE.CylinderGeometry(0.1, 8.4, 3.6, 4, 1).rotateY(Math.PI / 4).scale(1.55, 1, 1).translate(0, 6.6, 0), '#f4f8ff'],
+    [new THREE.BoxGeometry(1.3, 2.6, 1.3).translate(5, 7.4, 1.5), '#9a8c86'],
+    [new THREE.BoxGeometry(1.5, 0.3, 1.5).translate(5, 8.8, 1.5), '#f4f8ff']
+  ]))
+  const glow = []
+  for (const wx of [-5.5, -2, 2, 5.5]) glow.push(new THREE.BoxGeometry(1.8, 1.6, 0.2).translate(wx, 2.6, 5.75))
+  glow.push(new THREE.BoxGeometry(1.8, 3, 0.2).translate(0, 1.5, 5.76))
+  g.add(new THREE.Mesh(mergeGeometries(glow), warm()))
+  g.traverse((o) => ((o.castShadow = true), (o.receiveShadow = true)))
+  return g
+}
+
+/** A ski lift up a slope: pylons, a cable, and chairs hanging off it, with a string of lights. */
+function skiLift({ from, to, pylons = 6, chairs = 10 }) {
+  const g = new THREE.Group()
+  const at = (t) => {
+    const x = from.x + (to.x - from.x) * t
+    const z = from.z + (to.z - from.z) * t
+    return { x, z, y: groundHeight(x, z) }
+  }
+  const metal = []
+  const tops = []
+  for (let i = 0; i < pylons; i++) {
+    const p = at(i / (pylons - 1))
+    metal.push([new THREE.CylinderGeometry(0.22, 0.32, 9, 8).translate(p.x, p.y + 4.5, -p.z), '#c8ccd8'])
+    metal.push([new THREE.BoxGeometry(3.4, 0.3, 0.4).translate(p.x, p.y + 9, -p.z), '#c8ccd8'])
+    tops.push({ x: p.x, y: p.y + 8.9, z: p.z })
+  }
+  const cable = []
+  const lights = []
+  const seats = []
+  const colors = ['#ff5c8a', '#ffd23f', '#2ad1c9', '#8f6bff', '#ff8a3d']
+  for (const side of [-1.5, 1.5]) {
+    const pts = tops.map((p) => new THREE.Vector3(p.x + side, p.y, -p.z))
+    cable.push(...pts.slice(0, -1).flatMap((p, i) => [p, pts[i + 1]]))
+    for (let i = 0; i + 1 < pts.length; i++) {
+      for (let k = 0; k < 6; k++) {
+        const q = pts[i].clone().lerp(pts[i + 1], (k + 0.5) / 6)
+        q.y -= 0.6 * Math.sin(((k + 0.5) / 6) * Math.PI) // the cable sags
+        lights.push(new THREE.SphereGeometry(0.12, 6, 5).translate(q.x, q.y - 0.15, q.z))
+      }
+    }
+  }
+  for (let c = 0; c < chairs; c++) {
+    const side = c % 2 ? -1.5 : 1.5
+    const p = at((c + 0.5) / chairs)
+    const y = groundHeight(p.x, p.z) + 6.2
+    seats.push([new THREE.CylinderGeometry(0.03, 0.03, 2, 4).translate(p.x + side, y + 1.6, -p.z), '#c8ccd8'])
+    seats.push([new THREE.BoxGeometry(1.3, 0.16, 0.6).translate(p.x + side, y + 0.5, -p.z), colors[c % colors.length]])
+    seats.push([new THREE.BoxGeometry(1.3, 0.7, 0.12).translate(p.x + side, y + 0.85, -p.z - 0.25), colors[c % colors.length]])
+  }
+  g.add(merged(metal), merged(seats))
+  g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cable), new THREE.LineBasicMaterial({ color: '#2a2f45' })))
+  g.add(new THREE.Mesh(mergeGeometries(lights), warm()))
+  return g
+}
+
+// ---- the volcano course's dressing (0.19.0) ---------------------------------------------------------
+
+/** The volcano behind the course: a big dark cone with a crater, lava running down it, and smoke. */
+function volcano({ x, z, r, h }) {
+  const g = new THREE.Group()
+  g.position.set(x, SEA_LEVEL - 1, -z)
+  const cone = new THREE.LatheGeometry([[r, 0], [r * 0.82, h * 0.18], [r * 0.55, h * 0.5], [r * 0.3, h * 0.86], [r * 0.2, h], [r * 0.15, h * 0.95], [0, h * 0.9]].map(([a, b]) => new THREE.Vector2(a, b)), 40)
+  paint(cone, (v) => new THREE.Color('#4a3f42').lerp(new THREE.Color('#2a2428'), Math.min(1, v.y / h)))
+  g.add(new THREE.Mesh(cone, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })))
+  // Lava running down from the crater: glowing ribbons on its face.
+  const lava = []
+  for (const a of [-0.35, 0.1, 0.5]) {
+    const pts = []
+    for (let k = 0; k <= 12; k++) {
+      const t = k / 12
+      const y = h * (1 - t * 0.85)
+      const rr = r * 0.2 + (r * 0.8) * (1 - y / h) * 0.98 + 0.5
+      const aa = a + Math.sin(t * 5 + a * 7) * 0.05
+      pts.push(new THREE.Vector3(Math.sin(aa) * rr, y, -Math.cos(aa) * rr)) // (on the face toward the course)
+    }
+    lava.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, r * 0.018, 6))
+  }
+  g.add(new THREE.Mesh(mergeGeometries(lava), new THREE.MeshStandardMaterial({ color: '#ff7a1a', emissive: '#ff5a10', emissiveIntensity: 2, roughness: 0.6 })))
+  // A puffy plume of smoke from the crater (fog doesn't grey it: it reads against the sky).
+  const puffs = []
+  const pr = rng(9)
+  for (let i = 0; i < 14; i++) {
+    const k = i / 14
+    const s = r * (0.12 + k * 0.16)
+    puffs.push(new THREE.IcosahedronGeometry(s, 2).translate((pr() - 0.5) * r * 0.2 + k * r * 0.25, h + k * h * 0.7, (pr() - 0.5) * r * 0.15))
+  }
+  g.add(new THREE.Mesh(mergeGeometries(puffs), new THREE.MeshStandardMaterial({ color: '#f4f0ee', emissive: '#ffffff', emissiveIntensity: 0.25, roughness: 1, fog: false })))
+  return g
+}
+
+/** A wooden footbridge over the lava (the walkers': the ball has to carry it). */
+function bridge({ x, z, rot = 0, len = 14, w = 2.4 }) {
+  const g = new THREE.Group()
+  g.position.set(x, groundHeight(x, z), -z)
+  g.rotation.y = rot
+  const parts = []
+  for (let i = 0; i < len / 0.5; i++) parts.push([new THREE.BoxGeometry(w, 0.12, 0.42).translate(0, 0.55, -len / 2 + i * 0.5 + 0.25), i % 2 ? '#a8723f' : '#9a6636'])
+  for (const s of [-1, 1]) {
+    parts.push([new THREE.BoxGeometry(0.12, 0.12, len).translate((s * w) / 2, 1.2, 0), '#7a4e2c'])
+    for (let k = 0; k <= 4; k++) parts.push([new THREE.CylinderGeometry(0.08, 0.1, 1.2, 6).translate((s * w) / 2, 0.6, -len / 2 + (k * len) / 4), '#7a4e2c'])
+  }
+  g.add(merged(parts))
+  g.traverse((o) => (o.castShadow = true))
+  return g
+}
+
+/** Black volcanic boulders scattered along the fairways' edges (`count`), clear of the play. One mesh. */
+function blackRocks(holes, count, rand, clear) {
+  const parts = []
+  for (let i = 0; i < count; i++) {
+    const h = holes[i % holes.length]
+    const line = [h.tee, ...h.fairway.slice(1, -1), { x: h.green.x, z: h.green.z }]
+    const k = Math.floor(rand() * (line.length - 1))
+    const a = line[k]
+    const b = line[k + 1] ?? a
+    const t = rand()
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1
+    const side = rand() < 0.5 ? -1 : 1
+    const off = FAIRWAY_HALF + 4 + rand() * 14
+    const x = a.x + (b.x - a.x) * t + ((b.z - a.z) / len) * side * off
+    const z = a.z + (b.z - a.z) * t - ((b.x - a.x) / len) * side * off
+    if (!clear(x, z, 6)) continue
+    const s = 0.8 + rand() * 2.2
+    const geo = new THREE.IcosahedronGeometry(1, 1).scale(s * (1 + rand() * 0.4), s * (0.6 + rand() * 0.3), s).rotateY(rand() * 6).translate(x, groundHeight(x, z) + s * 0.2, -z)
+    parts.push(paint(geo.toNonIndexed(), rand() < 0.5 ? '#2e2a2e' : '#3a3438'))
+  }
+  const m = new THREE.Mesh(parts.length ? mergeGeometries(parts) : new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }))
+  m.castShadow = true
+  m.receiveShadow = true
+  return m
+}
+
+/** A steam vent: a rocky mound, and puffs of steam that rise from it while it puffs (flight.js's clock). */
+function steamVent(v) {
+  const group = new THREE.Group()
+  const y = groundHeight(v.x, v.z)
+  group.position.set(v.x, y, -v.z)
+  group.add(merged([
+    [new THREE.LatheGeometry([[1.4, 0], [1.1, 0.4], [0.5, 0.7], [0.35, 0.6]].map(([a, b]) => new THREE.Vector2(a, b)), 12), '#3a3438'],
+    [new THREE.CircleGeometry(0.34, 12).rotateX(-Math.PI / 2).translate(0, 0.61, 0), '#ff7a1a']
+  ]))
+  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, roughness: 1, depthWrite: false })
+  const puffs = [0, 1, 2, 3, 4].map((i) => {
+    const p = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 1), mat)
+    p.visible = false
+    group.add(p)
+    return p
+  })
+  return {
+    group,
+    update(clock) {
+      const k = ventPuffing(v, clock)
+      mat.opacity = 0.85 * k
+      puffs.forEach((p, i) => {
+        p.visible = k > 0.02
+        const rise = ((clock * 1.3 + i * 0.37) % 1.6)
+        p.position.set(Math.sin(i * 2.3) * 0.3, 0.8 + rise * 2.2 * k, Math.cos(i * 1.7) * 0.3)
+        p.scale.setScalar(0.5 + rise * 0.9 * k)
+      })
+    }
+  }
 }

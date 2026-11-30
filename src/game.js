@@ -31,7 +31,7 @@ import { createView } from './view3d.js'
 import { createSfx } from './sfx.js'
 import { readPhoneSwing, settle, strike, strokePower } from './shot.js'
 import { fairwayHalf, groundHeight, lieAt } from './terrain.js'
-import { clubFor, COURSE, courseStandings, DEF, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, routesOf, scoreName, toPar, useCourse, yardsToPin } from './course.js'
+import { ALL_HOLES, clubFor, COURSE, courseStandings, DEF, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, routesOf, scoreName, toPar, useCourse, yardsToPin } from './course.js'
 import { courseById, pickable } from './courses/index.js'
 import { lieRule } from './links.js'
 import { miniRoll, placeHole, toWall } from './minigolf.js'
@@ -146,6 +146,7 @@ const state = {
   resultTime: 0,
   lit: -1, // the green that was just hit
   miniClock: 0, // Mini golf: the hole's clock (s), which moves its toys
+  ventClock: 0, // The course's clock (s): its steam vents puff on it
   called: [], // Target challenge: the green called for each ball (calledOrder), the same for everyone
   recent: [], // the session's shots for the map: { x, z, color }
   safe: new Set(), // phones that have read the safety tips this party
@@ -153,7 +154,7 @@ const state = {
   tipsGame: false, // this Line-up shows the safety tips (someone hasn't read them yet this party)
   lineupTime: 0
 }
-window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get coursePickMenu() { return coursePickMenu }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout }, get miniHole() { return isMini() ? miniHole() : null } }
+window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get coursePickMenu() { return coursePickMenu }, get routePickMenu() { return routePickMenu() }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout }, get miniHole() { return isMini() ? miniHole() : null } }
 const debug = new URLSearchParams(location.search).has('debug')
 
 const MODES = [
@@ -239,12 +240,23 @@ const pickMenu = createMenu(
  */
 const coursePickMenu = createMenu(
   [
-    // A tile per course and route ('seaside:front', 'seaside:all'): Seaside's front 3, or all 9.
-    ...pickable().flatMap((c) => routesOf(c).map((r) => ({ id: `${c.id}:${r.id}`, label: r.name ? `${c.name} · ${r.name}` : c.name, sub: `${r.holes.length} holes · par ${r.par}`, icon: c.icon }))),
+    // A tile per course; a course with more than one way round asks next (routePickMenus).
+    ...pickable().map((c) => {
+      const routes = routesOf(c)
+      const all = routes[routes.length - 1]
+      return { id: c.id, label: c.name, sub: routes.length > 1 ? `${routes.map((r) => r.holes.length).join(' or ')} holes` : `${all.holes.length} holes · par ${all.par}`, icon: c.icon }
+    }),
     { id: 'back', label: 'Back' }
   ],
   { y: 250, width: 330, height: 70, gap: 12, accent: GOLD }
 )
+/** "How many holes?": a course's ways round (Seaside: the front 3 or all 9), one menu per course. */
+const routePickMenus = new Map(
+  pickable()
+    .filter((c) => routesOf(c).length > 1)
+    .map((c) => [c.id, createMenu([...routesOf(c).map((r) => ({ id: `${c.id}:${r.id}`, label: r.name, sub: `${r.holes.length} holes · par ${r.par}`, icon: c.icon })), { id: 'back', label: 'Back' }], { y: 250, width: 330, height: 70, gap: 12, accent: GOLD })])
+)
+const routePickMenu = () => routePickMenus.get(state.pickCourse)
 /** The level of whoever is up (labelled with their name when the menu opens): any seat can change it mid-game. */
 const PAUSE_LEVEL = { id: 'level', label: 'Difficulty', type: 'choice', value: 'normal', options: LEVEL_OPTIONS, onChange: (v) => seat() && pickLevel(seat(), v) }
 const pauseMenu = createMenu(
@@ -311,6 +323,7 @@ function layout() {
   wardrobeMenu.place({ x: RAIL.w / 2, y: 244 + DY })
   pickMenu.place({ x: RAIL.w / 2, y: 236 + DY })
   coursePickMenu.place({ x: RAIL.w / 2, y: 236 + DY })
+  for (const m of routePickMenus.values()) m.place({ x: RAIL.w / 2, y: 236 + DY })
   pauseMenu.place({ x: RAIL.w / 2, y: 206 + DY + pauseLift })
   overMenu.place({ x: W / 2, y: 560 + DY })
   settingsScreen.place({ x: W / 2, y: 190 + DY })
@@ -420,7 +433,7 @@ const targetFrom = (spot, s) => (isCourse() && hole().via && Math.hypot(spot.x -
 /** How the ball lies for the next full shot (links.js lieRule: its carry, whether it's a penalty). */
 const lieOf = (s) => lieRule(lieAt(s.ball.x, s.ball.z), TUNING.ball, CLUBS[0])
 /** A lie that cuts the next shot's carry (sand on Seaside; a course's own, like deep snow). */
-const inSand = (s) => isCourse() && Boolean(s?.ball) && lieOf(s).carry < 1
+const inSand = (s) => isCourse() && Boolean(s?.ball) && s.strokes > 0 && lieOf(s).carry < 1 // (teed up, it's always a clean lie)
 const sandCarry = (s, club) => (inSand(s) && club.id !== 'sw' ? lieOf(s).carry : 1)
 /** The course: a seat on the tee of the hole being played, nothing played. */
 function toTee(s) {
@@ -787,8 +800,10 @@ function take(sw) {
   const hand = sw.hand ?? s.hand ?? settings.data.hand
   // On the course, from wherever it lies, aimed off the line to the pin (and it can go in).
   const from = isCourse() ? { ...s.ball } : null
-  const result = isCourse() ? strike({ ...clean, power: clean.power * sandCarry(s, club) }, club, lineDeg(s) + s.aim, hand, TUNING.ball, { from, cup: s.cup }) : strike(clean, club, s.aim, hand)
-  state.shot = { result, t: 0, landed: false, seat: s, input: { ...sw, ...clean }, club, from }
+  // (The course's steam vents puff on its clock: the shot is played against them from now.)
+  const vents = isCourse() ? ALL_HOLES.flatMap((h) => h.vents ?? []) : []
+  const result = isCourse() ? strike({ ...clean, power: clean.power * sandCarry(s, club) }, club, lineDeg(s) + s.aim, hand, TUNING.ball, { from, cup: s.cup, clock: state.ventClock, vents }) : strike(clean, club, s.aim, hand)
+  state.shot = { result, t: 0, landed: false, seat: s, input: { ...sw, ...clean }, club, from, clock0: state.ventClock }
   state.phase = 'flight'
   state.follow = 0.5
   state.meter = null
@@ -944,7 +959,7 @@ function flightUpdate(dt) {
   if (!sh.landed && sh.t >= fl.carry.t) {
     sh.landed = true
     sfx.stopFly()
-    if (fl.water) sfx.splash()
+    if (fl.water) DEF.lies?.[lieAt(fl.carry.x, fl.carry.z)]?.glow && isCourse() ? sfx.fizz() : sfx.splash()
     else sfx.land(fl.rough)
     view.land(fl.carry)
     if (isTargets()) {
@@ -1175,7 +1190,9 @@ function finishCourseShot() {
   let banner
   if (f.water || lieRule(lieAt(f.rest.x, f.rest.z), TUNING.ball, CLUBS[0]).penalty) {
     s.strokes++
-    banner = { text: 'Splash!', sub: '+1 stroke · play it again from there', color: '#7fd6ff' }
+    // The course's own penalty lie says itself (Into the lava!); water is a splash.
+    const own = DEF.lies?.[lieAt(f.rest.x, f.rest.z)]
+    banner = { text: own?.penalty ? own.name : 'Splash!', sub: '+1 stroke · play it again from there', color: own?.glow ? '#ff8a3d' : '#7fd6ff' }
     view.react(s.look, 'sad')
   } else if (f.holed) {
     s.ball = { ...s.cup }
@@ -1257,7 +1274,7 @@ function openPick(from) {
 }
 /** The course was picked: which course? (the last one played highlighted) */
 function openCoursePick() {
-  coursePickMenu.select(settings.data.course ?? `${DEF.id}:${COURSE.routeId}`)
+  coursePickMenu.select(String(settings.data.course ?? DEF.id).split(':')[0])
   state.screen = 'coursePick'
   sfx.blip()
   publish()
@@ -1353,6 +1370,22 @@ function update(dt) {
         state.screen = 'pick'
         sfx.blip(true)
         publish()
+      } else if (choice && routePickMenus.has(choice)) {
+        // How many holes? (the last way round played highlighted)
+        state.pickCourse = choice
+        routePickMenu().select(String(settings.data.course ?? '').startsWith(`${choice}:`) ? settings.data.course : `${choice}:${routesOf(courseById(choice))[0].id}`)
+        state.screen = 'routePick'
+        sfx.blip()
+        publish()
+      } else if (choice) playCourse(choice)
+      break
+    }
+    case 'routePick': {
+      const choice = routePickMenu().update(phoneMenus.input(routePickMenu()), dt)
+      if (choice === 'back') {
+        state.screen = 'coursePick'
+        sfx.blip(true)
+        publish()
       } else if (choice) playCourse(choice)
       break
     }
@@ -1377,6 +1410,8 @@ function playUpdate(dt) {
   if (!s) return quitToTitle()
   if (state.phase === 'lineup') return lineupUpdate(dt)
   if (state.banner) state.banner.t += dt
+  // The course's vents puff on: in real time between shots, with the ball's own time during one.
+  if (isCourse()) state.ventClock = state.phase === 'flight' && state.shot && !state.shot.putt ? state.shot.clock0 + state.shot.t : state.ventClock + dt
   // Mini golf: the toys keep moving between putts (during one, the roll moves the clock: rollUpdate).
   if (isMini() && state.phase !== 'flight') state.miniClock += dt * TUNING.mini.clockRate
   if (state.phase === 'aim' || state.phase === 'meter') state.aimFor = (state.aimFor ?? 0) + dt
@@ -1464,6 +1499,7 @@ function publish() {
   else if (state.screen === 'gameover') phoneMenus.publish(overMenu, isCourse() || isMini() ? 'Round over' : 'Challenge over')
   else if (state.screen === 'pick') phoneMenus.publish(pickMenu, 'What are we playing?')
   else if (state.screen === 'coursePick') phoneMenus.publish(coursePickMenu, 'Which course?')
+  else if (state.screen === 'routePick') phoneMenus.publish(routePickMenu(), 'How many holes?')
   else phoneMenus.publish(null)
   // Target challenge: the green called for this ball, for every phone.
   const cg = calledGreen(s)
@@ -1518,7 +1554,7 @@ function draw(dt) {
   const sh = state.shot
   const lineup = inGame && state.phase === 'lineup' && state.screen !== 'gameover'
   const P = inGame && isPutting() ? puttOf(s) : null
-  let mode = state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick' || state.screen === 'lobby' || (state.screen === 'settings' && state.from === 'title') ? 'title' : 'overview'
+  let mode = state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick' || state.screen === 'routePick' || state.screen === 'lobby' || (state.screen === 'settings' && state.from === 'title') ? 'title' : 'overview'
   if (inGame && s && P) mode = state.phase === 'flight' ? 'roll' : state.phase === 'result' ? 'rolled' : 'putt'
   else if (inGame && s) mode = state.phase === 'flight' ? 'flight' : state.phase === 'result' ? 'landed' : 'address'
   const pts = sh ? (sh.putt ? sh.roll.points : sh.result.flight.points) : []
@@ -1533,6 +1569,12 @@ function draw(dt) {
   const teed = course && s.strokes === 0
   const ballAtRest = P && !sh?.pos ? { x: P.from.x, y: puttHeight(P.from.x, P.from.z, P.green) + TUNING.ball.radius, z: P.from.z } : course && !sh?.pos ? { x: s.ball.x, y: groundHeight(s.ball.x, s.ball.z) + (teed ? 0.13 : TUNING.ball.radius), z: s.ball.z } : null
   const spot = course ? (sh?.from ?? s.ball) : null
+  // Another place (a course's world): its sky, light and music while it's being played.
+  const world = inGame && isCourse() ? (DEF.world ?? null) : null
+  if (world !== view.world) {
+    view.setWorld(world)
+    sfx.setMusic(world?.music ?? null)
+  }
   view.draw({
     mode,
     putting: P,
@@ -1557,6 +1599,7 @@ function draw(dt) {
     called: inGame && isTargets() && (state.phase === 'aim' || state.phase === 'meter' || state.phase === 'flight') ? calledFor(s) : -1,
     targets: !(inGame && (isCourse() || isMini())),
     miniClock: state.miniClock,
+    ventClock: state.ventClock,
     dt,
     reducedShake: settings.data.reducedShake
   })
@@ -1569,7 +1612,7 @@ function draw(dt) {
   const soft = state.screen === 'paused' ? 'blur(4px) brightness(0.62) saturate(0.85)' : ''
   if (glCanvas.style.filter !== soft) glCanvas.style.filter = soft
 
-  if (state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick') drawTitle()
+  if (state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick' || state.screen === 'routePick') drawTitle()
   else if (state.screen === 'settings') {
     drawSettings()
   } else if (state.screen === 'lobby') {
@@ -1706,7 +1749,7 @@ function railTiles(menu, rs, wardrobe = false) {
     ctx.roundRect(r.x, r.y, r.w, r.h, 20)
     ctx.fill()
     ctx.restore()
-    railIcon(menu === coursePickMenu && it.id !== 'back' ? 'course' : it.id === 'mini' ? 'putting' : it.id, r.x + 14, r.y + r.h / 2 - 21, on) // a course's tile: the course flag
+    railIcon((menu === coursePickMenu || menu === routePickMenu()) && it.id !== 'back' ? 'course' : it.id === 'mini' ? 'putting' : it.id, r.x + 14, r.y + r.h / 2 - 21, on) // a course's tile: the course flag
     const ink = on ? '#0b1a36' : INK
     const room = r.w - 70 - 16
     if (it.type) {
@@ -1753,9 +1796,10 @@ const MODE_TEXT = {
 
 function drawTitle() {
   const wardrobe = state.screen === 'wardrobe'
-  const courses = state.screen === 'coursePick'
+  const routes = state.screen === 'routePick'
+  const courses = state.screen === 'coursePick' || routes
   const picking = state.screen === 'pick' || courses
-  const menu = wardrobe ? wardrobeMenu : courses ? coursePickMenu : picking ? pickMenu : titleMenu
+  const menu = wardrobe ? wardrobeMenu : routes ? routePickMenu() : courses ? coursePickMenu : picking ? pickMenu : titleMenu
   // The rail.
   ctx.save()
   ctx.fillStyle = 'rgba(11,26,54,0.95)'
@@ -1765,7 +1809,10 @@ function drawTitle() {
   ctx.restore()
   // The rail is a fixed width: its text grows with the text size a little, then fits.
   const rs = Math.min(ts(), 1.2)
-  if (courses) {
+  if (routes) {
+    text('How many', 34, 96 + DY, lilita(54), GOLD, 'left')
+    text('holes?', 34, 156 + DY, lilita(54), LIME, 'left')
+  } else if (courses) {
     text('Which', 34, 96 + DY, lilita(54), GOLD, 'left')
     text('course?', 34, 156 + DY, lilita(54), LIME, 'left')
   } else if (picking) {
@@ -1782,7 +1829,7 @@ function drawTitle() {
   if (wardrobe) return
   const sel = menu.selected?.id
   if (picking && sel === 'back') return
-  if (courses) return courseCard(pickedCourse(sel))
+  if (courses) return courseCard(routes ? pickedCourse(sel) : { ...pickedCourse(`${sel}:${routesOf(courseById(sel)).at(-1).id}`), whole: true }) // a course: all of it
   const card = picking ? { title: MODES.find((m) => m.value === sel)?.title, text: MODE_TEXT[sel] } : (TITLE_CARD[sel] ?? TITLE_CARD.party)
   const x = RAIL.w + 46
   const w = W - x - 48
@@ -1832,14 +1879,19 @@ function drawTitle() {
  * its picture: the routing drawn from its data (land and sea, hills, fairways, greens, traps, its
  * own lies), so a new course brings its own picture.
  */
-function courseCard({ def, route }) {
+function courseCard({ def, route, whole = false }) {
   const x = RAIL.w + 46
   const w = W - x - 48
   const cs = ts()
-  const title = route.name ? `${def.name} · ${route.name}` : def.name
-  const sub = `${route.holes.length} holes · par ${route.par}`
-  const bests = Object.entries(save.data.courseBests[route.key] ?? {}).sort((a, b) => a[1] - b[1])
-  const best = bests[0] ? `Best round: ${bests[0][1]} (${bests[0][0]})` : ''
+  // The whole course (Which course?): its name, its ways round, a best on any of them. A way round
+  // (How many holes?): that route's holes, par and best.
+  const routes = routesOf(def)
+  const title = whole || !route.name ? def.name : `${def.name} · ${route.name}`
+  const sub = whole && routes.length > 1 ? `${routes.map((r) => r.holes.length).join(' or ')} holes · par ${routes.map((r) => r.par).join(' or ')}` : `${route.holes.length} holes · par ${route.par}`
+  const bestOf = (r) => Object.entries(save.data.courseBests[r.key] ?? {}).sort((a, b) => a[1] - b[1])[0]
+  const shown = whole ? routes.find((r) => bestOf(r)) : route
+  const b = shown && bestOf(shown)
+  const best = b ? `Best round: ${b[1]} (${b[0]})${whole && routes.length > 1 ? ` · ${shown.name}` : ''}` : ''
   const textFont = rubik(22 * cs, 600)
   const lh = Math.round(22 * cs * 1.3)
   const pic = Math.min(300, Math.round(w * 0.42))

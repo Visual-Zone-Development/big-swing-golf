@@ -94,8 +94,8 @@ test('a course’s own lie plays as its data says: the same drive skids much fur
 })
 
 test('the picker lists the courses players can pick: the test course only with ?testcourse', () => {
-  assert.deepEqual(pickable('').map((c) => c.id), ['seaside'])
-  assert.deepEqual(pickable('?testcourse').map((c) => c.id), ['seaside', 'test-flats'])
+  assert.deepEqual(pickable('').map((c) => c.id), ['seaside', 'snow', 'volcano'])
+  assert.deepEqual(pickable('?testcourse').map((c) => c.id), ['seaside', 'snow', 'volcano', 'test-flats'])
   assert.equal(courseById('nowhere'), seaside)
   for (const def of COURSES) {
     for (const h of def.holes) {
@@ -158,5 +158,104 @@ test('the back six are laid out like the front: tees on the flat, raised greens 
     for (const e of h.water) assert.equal(lieAt(e.x, e.z), 'water', `${h.name}: the pond`)
     for (const o of HOLES) if (o !== h) assert.equal(greenHeight(h.green.x, h.green.z, o.green), 0, `${h.name} and ${o.name} overlap`)
   }
+  useCourse(seaside)
+})
+
+// ---- Frostpine (snow) and Ember Isle (volcano) -------------------------------------------------------
+import snow from '../src/courses/snow.js'
+import volcano from '../src/courses/volcano.js'
+import { liftAt, lieRule } from '../src/links.js'
+
+/** The drive the game sets up and the approaches from there, the way the back six were checked. */
+function playsAsGolf(def) {
+  useCourse(def, 'all')
+  for (const h of HOLES) {
+    const play = (from, to) => {
+      const yd = Math.hypot(to.x - from.x, to.z - from.z) / YD
+      const c = CLUBS[clubFor(yd, CLUBS)]
+      return strike({ power: Math.min(1, (yd - 4) / c.carry), face: 0, path: 0 }, c, bearing(from, to), 'R', undefined, { from, cup: h.cup }).flight
+    }
+    const onGreen = (f) => f.holed || greenReach(f.rest.x, f.rest.z, h.green) < 1 + h.green.fringe + 0.35
+    let f = play(h.tee, h.via ?? h.cup)
+    assert.equal(f.water, false, `${def.name} · ${h.name}: the tee shot stays dry`)
+    if (h.par === 3) {
+      assert.ok(onGreen(f), `${def.name} · ${h.name}: the tee shot is on the green`)
+      continue
+    }
+    for (let shot = 2; shot <= h.par - 1 && !onGreen(f); shot++) {
+      assert.equal(lieAt(f.rest.x, f.rest.z), 'fairway', `${def.name} · ${h.name}: shot ${shot - 1} on the fairway`)
+      f = play({ x: f.rest.x, z: f.rest.z }, h.cup)
+    }
+    assert.ok(onGreen(f), `${def.name} · ${h.name}: on the green in regulation`)
+  }
+  useCourse(seaside)
+}
+
+test('Frostpine and Ember Isle are nine holes each, front 3 or all 9, plain data, and play as golf', () => {
+  for (const def of [snow, volcano]) {
+    assert.equal(def.holes.length, 9)
+    assert.deepEqual(routesOf(def).map((r) => [r.id, r.holes.length]), [['front', 3], ['all', 9]])
+    assert.deepEqual(JSON.parse(JSON.stringify(def)), def, def.name)
+    const pars = def.holes.map((h) => h.par)
+    assert.ok(pars.includes(3) && pars.includes(4) && pars.includes(5), `${def.name}: a mix of pars`)
+    playsAsGolf(def)
+  }
+})
+
+test('Frostpine: off the fairway is deep snow (stops a ball dead, cuts the next shot), the frozen lake skids, and one hole is played down the ski slope', () => {
+  useCourse(snow, 'all')
+  const club = CLUBS.find((c) => c.id === '7i')
+  const lake = snow.holes[4].patches[0]
+  assert.equal(lieAt(lake.x, lake.z), 'ice')
+  assert.equal(lieAt(-300, -300), 'snow', 'the open ground')
+  const deep = lieRule('snow', TUNING.ball, club)
+  assert.ok(deep.carry < 1, 'deep snow cuts the next shot')
+  // The same shot landing on the fairway, on the ice and in deep snow: it runs on, skids, and stops.
+  const runOn = (from, dir) => {
+    const f = strike({ power: 0.8, face: 0, path: 0 }, club, dir, 'R', TUNING.ball, { from }).flight
+    return { lie: lieAt(f.carry.x, f.carry.z), run: Math.hypot(f.rest.x - f.carry.x, f.rest.z - f.carry.z) }
+  }
+  const ice = runOn({ x: lake.x, z: lake.z + 125 }, 180)
+  const snowy = runOn({ x: -300, z: -180 }, 180)
+  assert.equal(ice.lie, 'ice')
+  assert.equal(snowy.lie, 'snow')
+  assert.ok(ice.run > snowy.run * 4, `ran ${ice.run.toFixed(1)} m on ice, ${snowy.run.toFixed(1)} m in snow`)
+  const jump = snow.holes.find((h) => h.lift > 0)
+  assert.equal(jump.name, 'Ski Jump')
+  assert.ok(groundHeight(jump.tee.x, jump.tee.z) > 10, 'its tee is up the slope')
+  assert.ok(groundHeight(jump.via.x, jump.via.z) < groundHeight(jump.tee.x, jump.tee.z) - 4, 'and the fairway runs down it')
+  assert.equal(liftAt(jump.green.x, jump.green.z), 0, 'level at the green')
+  useCourse(seaside)
+})
+
+test('Ember Isle: lava is a hazard the ball sinks in (a penalty), a steam vent puffing knocks a rolling ball away, the bunkers are black ash, and the last hole climbs to the crater', () => {
+  useCourse(volcano, 'all')
+  const river = volcano.holes[1].patches[0]
+  assert.equal(lieAt(river.x, river.z), 'lava')
+  const rule = lieRule('lava', TUNING.ball, CLUBS[0])
+  assert.equal(rule.penalty, true)
+  // A short iron into the lava river: it sinks where it comes down.
+  const tee = volcano.holes[1].tee
+  const sw = CLUBS.find((c) => c.id === 'sw')
+  const toRiver = (Math.hypot(river.x - tee.x, river.z - tee.z) / YD - 4) / sw.carry
+  const wet = strike({ power: toRiver, face: 0, path: 0 }, sw, bearing(tee, river), 'R', TUNING.ball, { from: tee }).flight
+  assert.equal(wet.water, true)
+  assert.equal(lieAt(wet.rest.x, wet.rest.z), 'lava')
+  // The same chip rolling past a vent: knocked off its line while the vent puffs, not when it's quiet.
+  const hole = volcano.holes[2]
+  const vent = hole.vents[0]
+  const from = { x: vent.x - 2, z: vent.z + 18 } // a chip that lands just short of the vent and rolls past it
+  const chip = (clock) => strike({ power: 0.25, face: 0, path: 0 }, sw, 180, 'R', TUNING.ball, { from, vents: hole.vents, clock }).flight.rest
+  const none = strike({ power: 0.25, face: 0, path: 0 }, sw, 180, 'R', TUNING.ball, { from }).flight.rest // no vents at all
+  const off = []
+  for (let clock = 0; clock < 4; clock += 0.25) off.push(Math.hypot(chip(clock).x - none.x, chip(clock).z - none.z))
+  assert.ok(Math.max(...off) > 1, `a puff knocks it ${Math.max(...off).toFixed(2)} m off where it would stop`)
+  assert.ok(Math.min(...off) < 0.01, 'between puffs it rolls by untouched')
+  assert.deepEqual(chip(2.5), chip(2.5), 'the same shot at the same moment is the same')
+  assert.equal(volcano.palette.bunker, '#5c5862')
+  const climb = volcano.holes[8]
+  assert.ok(climb.lift < 0)
+  assert.ok(groundHeight(climb.cup.x, climb.cup.z) > groundHeight(climb.tee.x, climb.tee.z) + 10, 'the green is up the slope')
+  assert.equal(climb.green.raise, -climb.lift)
   useCourse(seaside)
 })

@@ -57,8 +57,11 @@ export function holeAt(i, G = GREEN) {
 /** How far out from the middle a point is: < 1 on the green, < 1 + fringe on the fringe. */
 export const greenReach = (x, z, G = GREEN) => reachOf(x, z, G)
 
-/** Height (m) of the ground at (x, z) around the green: the green, its fringe sloping down, then the range. */
-export const puttHeight = (x, z, G = GREEN) => greenHeight(x, z, G)
+/**
+ * Height (m) of the ground at (x, z) around the green: the green, its fringe sloping down, then the
+ * range; plus how high the green sits (`raise`: a course's uphill hole puts its green up a slope).
+ */
+export const puttHeight = (x, z, G = GREEN) => greenHeight(x, z, G) + (G.raise ?? 0)
 
 /** 'green' | 'fringe' | 'off'. */
 export const surfaceOf = (x, z, G = GREEN) => greenSurface(x, z, G)

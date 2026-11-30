@@ -21,6 +21,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js'
 import { BLINKS, FACES, paintFace } from './faces.js'
+import { BUILT_OUTFITS } from '../outfits3d.js'
 
 export { FACES }
 export const HEIGHT = 1.45
@@ -36,7 +37,9 @@ export const PROPS = {
   bucket: { file: 'bucket-hat', slot: 'hat', width: 0.74, bottom: 1.25, z: -0.01, turn: 0, tilt: 0 },
   shark: { file: 'shark-cap', slot: 'hat', width: 0.62, bottom: 1.22, z: 0.03, turn: 0, tilt: 0 },
   lei: { file: 'lei', slot: 'acc', width: 0.8, bottom: 0.76, z: 0.03, turn: 0, tilt: 0.28 },
-  snorkel: { file: 'snorkel-mask', slot: 'acc', width: 0.56, bottom: 1.1, z: 0.1, turn: 0, tilt: -0.15 }
+  snorkel: { file: 'snorkel-mask', slot: 'acc', width: 0.56, bottom: 1.1, z: 0.1, turn: 0, tilt: -0.15 },
+  // Built in code (outfits3d.js), not loaded: winter gear and explorer gear.
+  ...BUILT_OUTFITS
 }
 
 /** The gloves' size against the model's own (its cartoon gloves would swallow a club's grip). */
@@ -53,10 +56,10 @@ export const TOPS = {
 /** Load the models (base: the folder URL the GLBs are served from, ending in /). */
 export async function loadBeans(base) {
   const loader = new GLTFLoader()
-  const files = ['bean', ...new Set(Object.values(PROPS).map((p) => p.file))]
+  const files = ['bean', ...new Set(Object.values(PROPS).filter((p) => p.file).map((p) => p.file))]
   const loaded = await Promise.all(files.map((f) => loader.loadAsync(`${base}${f}.glb`)))
   const gltf = Object.fromEntries(files.map((f, i) => [f, loaded[i]]))
-  const props = Object.fromEntries(Object.entries(PROPS).map(([id, p]) => [id, fitProp(gltf[p.file].scene, p)]))
+  const props = Object.fromEntries(Object.entries(PROPS).map(([id, p]) => [id, fitProp(p.build ? p.build() : gltf[p.file].scene, p)]))
   return {
     /** A new bean: def { color, outfit }. */
     make: (def) => makeBean(gltf.bean.scene, props, def)

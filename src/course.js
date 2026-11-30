@@ -38,6 +38,8 @@ export function routesOf(def) {
 /** Play this course (a courses/*.js object), on one of its routes (its first by default), from now on. */
 export function useCourse(def, routeId = null) {
   for (const h of def.holes) {
+    // An uphill hole (a negative lift) has its green up the slope: it sits that high (links.js liftAt).
+    h.green.raise = h.lift < 0 ? -h.lift : 0
     for (const e of h.sand) e.wobble ??= 1
     for (const e of h.water) e.wobble ??= 0.45
     for (const e of (h.patches ??= [])) e.wobble ??= 0.45

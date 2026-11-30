@@ -32,17 +32,22 @@ export const OUTFITS = {
   hat: [
     { id: 'none', label: 'No hat' },
     { id: 'bucket', label: 'Bucket hat' },
-    { id: 'shark', label: 'Shark-fin cap' }
+    { id: 'shark', label: 'Shark-fin cap' },
+    { id: 'bobble', label: 'Bobble hat' },
+    { id: 'pith', label: 'Pith helmet' }
   ],
   top: [
     { id: 'none', label: 'No top' },
     { id: 'polo', label: 'Golf polo' },
-    { id: 'hawaiian', label: 'Hawaiian shirt' }
+    { id: 'hawaiian', label: 'Hawaiian shirt' },
+    { id: 'scarf', label: 'Woolly scarf' }
   ],
   acc: [
     { id: 'none', label: 'Nothing' },
     { id: 'lei', label: 'Flower lei' },
-    { id: 'snorkel', label: 'Snorkel mask' }
+    { id: 'snorkel', label: 'Snorkel mask' },
+    { id: 'earmuffs', label: 'Earmuffs' },
+    { id: 'goggles', label: 'Explorer goggles' }
   ]
 }
 
@@ -226,6 +231,9 @@ export const TUNING = {
     strokes: 6, // after this many on a hole it's picked up, scoring one more
     aimMax: 180 // aim anywhere: a bank shot can go any way
   },
+  // The volcano course's steam vents (flight.js): every `period` s each puffs for `puff` s; a ball
+  // rolling within `reach` m of one then is pushed away (m/s²) and popped up off the ground (m/s).
+  vents: { period: 4, puff: 1.2, reach: 4, push: 14, pop: 2.2 },
   flick: { full: 2600, faceGain: 0.6 }, // mouse/touch: px/s for a full-power flick
   camera: { back: 5.2, height: 1.9, side: 0.9, follow: 14, followHeight: 4.5, fov: 52 },
   flightSpeed: 1.6, // the ball flies this much faster than real time (arcade)

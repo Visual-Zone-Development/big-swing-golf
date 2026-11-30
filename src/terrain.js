@@ -3,7 +3,7 @@
 // beyond it the land rolls up into hills on the left, and slopes down through dunes and a beach
 // into the sea on the right and past the far end. Game space: x right of the tee, z downrange.
 import { TUNING, YD } from './tuning.js'
-import { HOLES } from './course.js'
+import { ALL_HOLES } from './course.js'
 import { greenHeight, greenSurface } from './green.js'
 import { LINKS, linksHeight, linksLie, pondDip } from './links.js'
 
@@ -27,7 +27,7 @@ const onLinks = (z) => smooth(LINKS.from, LINKS.to, z)
 /** Ground height at (x, z), metres. 0 on the range and on the course's mown ground; under SEA_LEVEL is water. */
 export const groundHeight = (x, z) => {
   let h = landHeight(x, z)
-  for (const hole of HOLES) h += greenHeight(x, z, hole.green)
+  for (const hole of ALL_HOLES) h += greenHeight(x, z, hole.green)
   return z < LINKS.from ? h + pondDip(x, z) : h
 }
 
@@ -64,7 +64,7 @@ function rangeHeight(x, z) {
  * (any of the course's greens) | 'fairway' | 'rough' | 'hill' | 'sand' (a beach) | 'bunker' | 'water'.
  */
 export function lieAt(x, z) {
-  for (const hole of HOLES) {
+  for (const hole of ALL_HOLES) {
     const g = greenSurface(x, z, hole.green)
     if (g !== 'off') return g
   }

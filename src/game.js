@@ -31,7 +31,7 @@ import { createView } from './view3d.js'
 import { createSfx } from './sfx.js'
 import { readPhoneSwing, settle, strike, strokePower } from './shot.js'
 import { fairwayHalf, groundHeight, lieAt } from './terrain.js'
-import { clubFor, COURSE, courseStandings, DEF, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, scoreName, toPar, useCourse, yardsToPin } from './course.js'
+import { clubFor, COURSE, courseStandings, DEF, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, routesOf, scoreName, toPar, useCourse, yardsToPin } from './course.js'
 import { courseById, pickable } from './courses/index.js'
 import { lieRule } from './links.js'
 import { miniRoll, placeHole, toWall } from './minigolf.js'
@@ -166,7 +166,7 @@ const MODES = [
     label: 'The course',
     // The course being played (it changes with the course picker).
     get title() {
-      return `${COURSE.name}: ${HOLES.length} holes · par ${COURSE.par}`
+      return `${courseName()}: ${HOLES.length} holes · par ${COURSE.par}`
     }
   }
 ]
@@ -238,7 +238,8 @@ const pickMenu = createMenu(
  */
 const coursePickMenu = createMenu(
   [
-    ...pickable().map((c) => ({ id: c.id, label: c.name, sub: `${c.holes.length} holes · par ${c.holes.reduce((a, h) => a + h.par, 0)}`, icon: c.icon })),
+    // A tile per course and route ('seaside:front', 'seaside:all'): Seaside's front 3, or all 9.
+    ...pickable().flatMap((c) => routesOf(c).map((r) => ({ id: `${c.id}:${r.id}`, label: r.name ? `${c.name} · ${r.name}` : c.name, sub: `${r.holes.length} holes · par ${r.par}`, icon: c.icon }))),
     { id: 'back', label: 'Back' }
   ],
   { y: 250, width: 330, height: 70, gap: 12, accent: GOLD }
@@ -730,7 +731,7 @@ function gameOver() {
   if (isCourse()) {
     for (const s of state.seats) {
       if (s.late || s.card.filter((x) => x).length < HOLES.length) continue // only a full round counts
-      const bests = (save.data.courseBests[COURSE.id] ??= {})
+      const bests = (save.data.courseBests[COURSE.key] ??= {})
       if (roundTotal(s) < (bests[s.name] ?? Infinity)) {
         bests[s.name] = roundTotal(s)
         s.newBest = true
@@ -1241,20 +1242,29 @@ function openPick(from) {
 }
 /** The course was picked: which course? (the last one played highlighted) */
 function openCoursePick() {
-  coursePickMenu.select(settings.data.course ?? DEF.id)
+  coursePickMenu.select(settings.data.course ?? `${DEF.id}:${COURSE.routeId}`)
   state.screen = 'coursePick'
   sfx.blip()
   publish()
 }
-/** Play this course: the rules, ground and scenery switch to it (built the first time), then the game starts. */
+/** A picker tile's id ('seaside:all') as its course and route. */
+function pickedCourse(id) {
+  const [cid, rid] = String(id).split(':')
+  const def = courseById(cid)
+  const routes = routesOf(def)
+  return { def, route: routes.find((r) => r.id === rid) ?? routes[0] }
+}
+/** The course's name with its route: 'Seaside · All 9' ('Test Flats' with only one route). */
+const courseName = () => (COURSE.route ? `${COURSE.name} · ${COURSE.route}` : COURSE.name)
+/** Play this course and route: the rules, ground and scenery switch to it (built the first time), then the game starts. */
 function playCourse(id) {
-  const def = courseById(id)
-  if (def !== DEF) {
-    useCourse(def)
-    view.setCourse(def)
+  const { def, route } = pickedCourse(id)
+  if (def !== DEF || route.id !== COURSE.routeId) {
+    if (def !== DEF) view.setCourse(useCourse(def, route.id))
+    else useCourse(def, route.id)
     holeMaps.clear()
   }
-  settings.data.course = def.id
+  settings.data.course = `${def.id}:${route.id}`
   playMode('course')
 }
 /** A game was picked: remember it and start it (the same party, or this screen alone). */
@@ -1755,7 +1765,7 @@ function drawTitle() {
   if (wardrobe) return
   const sel = menu.selected?.id
   if (picking && sel === 'back') return
-  if (courses) return courseCard(courseById(sel))
+  if (courses) return courseCard(pickedCourse(sel))
   const card = picking ? { title: MODES.find((m) => m.value === sel)?.title, text: MODE_TEXT[sel] } : (TITLE_CARD[sel] ?? TITLE_CARD.party)
   const x = RAIL.w + 46
   const w = W - x - 48
@@ -1805,14 +1815,13 @@ function drawTitle() {
  * its picture: the routing drawn from its data (land and sea, hills, fairways, greens, traps, its
  * own lies), so a new course brings its own picture.
  */
-function courseCard(def) {
+function courseCard({ def, route }) {
   const x = RAIL.w + 46
   const w = W - x - 48
   const cs = ts()
-  const par = def.holes.reduce((a, h) => a + h.par, 0)
-  const title = def.name
-  const sub = `${def.holes.length} holes · par ${par}`
-  const bests = Object.entries(save.data.courseBests[def.id] ?? {}).sort((a, b) => a[1] - b[1])
+  const title = route.name ? `${def.name} · ${route.name}` : def.name
+  const sub = `${route.holes.length} holes · par ${route.par}`
+  const bests = Object.entries(save.data.courseBests[route.key] ?? {}).sort((a, b) => a[1] - b[1])
   const best = bests[0] ? `Best round: ${bests[0][1]} (${bests[0][0]})` : ''
   const textFont = rubik(22 * cs, 600)
   const lh = Math.round(22 * cs * 1.3)
@@ -1845,20 +1854,21 @@ function courseCard(def) {
   ctx.beginPath()
   ctx.roundRect(px, py, pic, pic, 22)
   ctx.clip()
-  ctx.drawImage(coursePicture(def), px, py, pic, pic)
+  ctx.drawImage(coursePicture(def, route), px, py, pic, pic)
   ctx.restore()
   hud.courseCard = { id: def.id, title, sub, best }
 }
 const coursePictures = new Map()
-/** A course's picture, painted once from its data: its holes framed on its land. */
-function coursePicture(def) {
-  if (coursePictures.has(def.id)) return coursePictures.get(def.id)
+/** A course route's picture, painted once from its data: its holes framed on its land, numbered in order. */
+function coursePicture(def, route = routesOf(def)[0]) {
+  if (coursePictures.has(route.key)) return coursePictures.get(route.key)
+  const played = route.holes.map((i) => def.holes[i])
   const N = 300
   const c = document.createElement('canvas')
   c.width = c.height = N
   const g = c.getContext('2d')
   // Frame every tee, green and fairway point, with room round them.
-  const pts = def.holes.flatMap((h) => [h.tee, h.green, ...h.fairway])
+  const pts = played.flatMap((h) => [h.tee, h.green, ...h.fairway])
   const minX = Math.min(...pts.map((p) => p.x)) - 40
   const maxX = Math.max(...pts.map((p) => p.x)) + 40
   const minZ = Math.min(...pts.map((p) => p.z)) - 40
@@ -1894,7 +1904,7 @@ function coursePicture(def) {
   }
   g.lineCap = 'round'
   g.lineJoin = 'round'
-  def.holes.forEach((h, i) => {
+  played.forEach((h, i) => {
     const line = h.fairway.length ? h.fairway : [h.tee, h.green]
     g.strokeStyle = h.fairway.length ? '#7fd957' : 'rgba(255,255,255,0.5)'
     g.lineWidth = h.fairway.length ? Math.max(5, 32 * k) : 2
@@ -1933,7 +1943,7 @@ function coursePicture(def) {
     g.lineTo(fx, fy - 8)
     g.fill()
   })
-  coursePictures.set(def.id, c)
+  coursePictures.set(route.key, c)
   return c
 }
 
@@ -3384,7 +3394,7 @@ function drawResults() {
     })
   } else if (isCourse()) {
     kicker = `Round over · ${HOLES.length} holes · par ${COURSE.par}`
-    title = `${COURSE.name} course`
+    title = `${courseName()} course`
     rows = courseStandings(state.seats).map((r) => {
       const s = seat(r)
       return { s, total: r.total, detail: toPar(r.total), good: r.total <= COURSE.par }

@@ -9,7 +9,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { TUNING, YD } from './tuning.js'
 import { fairwayHalf, groundHeight, landHeight, lieAt, SEA_LEVEL, surfaceAt } from './terrain.js'
-import { APRON, DEF, FAIRWAY_HALF, ellipseReach, HOLES, LAND, trapOutline } from './course.js'
+import { ALL_HOLES, APRON, DEF, FAIRWAY_HALF, ellipseReach, LAND, trapOutline } from './course.js'
 import { shoreDistance } from './links.js'
 import { GREEN, greenReach, puttHeight, slopeAt } from './putting.js'
 import { createTufts, grassMaterial, grassUVs, setGrassDetail } from './grass.js'
@@ -274,6 +274,33 @@ export function createScenery(scene) {
     return box
   }
   scene.add(teeBox({ x: 0, z: 0 }, { x: 0, z: 100 }))
+  /**
+   * Every tee of a course as three meshes (the boxes, the pegs, the markers), not four per tee:
+   * a nine-hole course would otherwise cost 36 draw calls for its tees alone.
+   */
+  function teeBoxes(holes) {
+    const boxes = []
+    const pegs = []
+    const markers = []
+    const m = new THREE.Matrix4()
+    const place = (geo, h, x, y, z) => {
+      const turn = -Math.atan2(h.cup.x - h.tee.x, h.cup.z - h.tee.z)
+      m.makeRotationY(turn).setPosition(h.tee.x, 0, -h.tee.z)
+      return geo.clone().translate(x, y, z).applyMatrix4(m)
+    }
+    for (const h of holes) {
+      boxes.push(place(teeGeo, h, 0, 0, 0.4))
+      pegs.push(place(new THREE.CylinderGeometry(0.022, 0.01, 0.06, 8), h, 0, 0.09, 0))
+      for (const side of [-1, 1]) markers.push(paint(place(new THREE.SphereGeometry(0.18, 16, 12), h, side * 2.1, 0.15, -1.6).toNonIndexed(), side < 0 ? '#ff5c8a' : '#2ad1c9'))
+    }
+    const group = new THREE.Group()
+    const box = new THREE.Mesh(mergeGeometries(boxes), teeMat)
+    box.receiveShadow = true
+    const ball = new THREE.Mesh(mergeGeometries(markers), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 }))
+    ball.castShadow = true
+    group.add(box, new THREE.Mesh(mergeGeometries(pegs), pegMat), ball)
+    return group
+  }
   const basket = new THREE.Group()
   basket.add(new THREE.Mesh(new THREE.LatheGeometry([[0.12, 0], [0.24, 0.04], [0.3, 0.24], [0.28, 0.26]].map(([x, y]) => new THREE.Vector2(x, y)), 18), new THREE.MeshStandardMaterial({ color: '#d59a57', side: THREE.DoubleSide })))
   const balls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.3 }), 9)
@@ -336,7 +363,7 @@ export function createScenery(scene) {
   const tuftItems = []
   const roughTones = ['#74c04a', '#82c955', '#6bb543', '#8dd05c', '#99d866']
   // No tufts on the course's greens or their fringes, or on a tee box.
-  const mown = (x, z) => HOLES.some((h) => greenReach(x, z, h.green) < 1 + h.green.fringe * 1.05 || Math.hypot(x - h.tee.x, z - h.tee.z) < 3.6 || [...h.sand, ...h.water, ...(h.patches ?? [])].some((e) => ellipseReach(x, z, e) < 1.12))
+  const mown = (x, z) => ALL_HOLES.some((h) => greenReach(x, z, h.green) < 1 + h.green.fringe * 1.05 || Math.hypot(x - h.tee.x, z - h.tee.z) < 3.6 || [...h.sand, ...h.water, ...(h.patches ?? [])].some((e) => ellipseReach(x, z, e) < 1.12))
   const tuft = (x, z, s = 1, tones = roughTones) => !mown(x, z) && tuftItems.push({ x, z, y: groundHeight(x, z), s: s * (0.75 + tuftRand() * 0.6), r: tuftRand() * Math.PI, color: tones[Math.floor(tuftRand() * tones.length)] })
   // The rough either side of the fairway, thick near the tee and thinning out downrange.
   for (let i = 0; i < 2600; i++) {
@@ -385,8 +412,13 @@ export function createScenery(scene) {
     const group = new THREE.Group()
     group.add(land ?? landMesh(1000, 762, 200, 152, 0, -439))
     const courseFlora = courseScenery(group, mats, def)
-    for (const h of def.holes) group.add(teeBox(h.tee, h.cup))
-    for (const h of def.holes) group.add(puttingGreen(h.green))
+    group.add(teeBoxes(def.holes))
+    // Each green; its grid and downhill arrows (its read) only show on the hole being played.
+    const greens = def.holes.map((h) => {
+      const g = puttingGreen(h.green)
+      group.add(g)
+      return { G: h.green, read: g.children.slice(1) }
+    })
     // Tufts round each green (none on a green, a tee or in a trap).
     const items = []
     const ownTuft = (x, z) => !mown(x, z) && items.push({ x, z, y: groundHeight(x, z), s: 0.75 + rand() * 0.6, r: rand() * Math.PI, color: roughTones[Math.floor(rand() * roughTones.length)] })
@@ -399,7 +431,7 @@ export function createScenery(scene) {
     const courseTufts = createTufts(items)
     group.add(courseTufts.mesh)
     scene.add(group)
-    const built = { def, group, flora: courseFlora, tufts: courseTufts, huts: false }
+    const built = { def, group, flora: courseFlora, tufts: courseTufts, huts: false, greens }
     addHuts(built)
     return built
   }
@@ -456,6 +488,10 @@ export function createScenery(scene) {
     },
     /** Play another course: show it (built the first time), hide the others. useCourse(def) first. */
     setCourse,
+    /** Show the read (grid and arrows) on this green of the course only (null: on none). */
+    readGreen(G) {
+      for (const g of active.greens) for (const m of g.read) m.visible = g.G === G
+    },
     /** The beach huts' model has loaded (addProps): put the courses' huts up. */
     useHuts(make) {
       makeHut = make
@@ -468,10 +504,10 @@ export function createScenery(scene) {
      * sea, boats bob, the lit green's flag glows, the called green's beacon pulses, the lighthouse
      * lamp pulses.
      */
-    update(dt, lit = -1, camera = null, called = -1) {
+    update(dt, lit = -1, camera = null, called = -1, look = null) {
       clock += dt
-      flora.forEach((f) => f.update(camera))
-      active.flora.forEach((f) => f.update(camera))
+      flora.forEach((f) => f.update(camera, look))
+      active.flora.forEach((f) => f.update(camera, look))
       wind.value = clock
       sea.update(dt)
       clouds.update(clock)

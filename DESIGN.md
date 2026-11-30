@@ -342,13 +342,19 @@ flowchart LR
 ```
 
 ## The course
-Seaside: three holes for now (`src/courses/seaside.js`), par 11, on the course's own ground south of the driving range (`src/links.js`): a stretch of coast with a bay and a headland to the east, hills inland to the west, the clubhouse at the south-west corner. A loop out from the clubhouse and back; each hole is its own place, with its own tee box (turned to face where it's played) and its own raised green.
+Seaside: nine holes (`src/courses/seaside.js`), par 34, on the course's own ground south of the driving range (`src/links.js`), played two ways round (its `routes`, a tile each in **Which course?**): **Front 3** (par 11, the round it always was, its bests still under `seaside`) or **All 9** (par 34, bests under `seaside-all`). The ground is shaped by all nine whichever is played (`ALL_HOLES`), so the back six's greens are there on the front 3 too. Front 3: a stretch of coast with a bay and a headland to the east, hills inland to the west, the clubhouse at the south-west corner. A loop out from the clubhouse and back; each hole is its own place, with its own tee box (turned to face where it's played) and its own raised green.
 
 | Hole | Par | Yards | The place | Traps |
 |---|---|---|---|---|
 | 1 **Lighthouse Point** | 4 | 301 | Along the clifftop out to the headland, bending right, the lighthouse behind the green | The sea all down the right; a fairway bunker on the left where drives land; bunkers short left of the green and beyond it |
 | 2 **Beach Hut Bay** | 3 | 153 | From the headland across the bay to a green on the beach, three huts behind it | Most of the shot is over water; the beach between the bay and the green; pot bunkers behind and short left |
 | 3 **Shady Hill** | 4 | 263 | Back inland down a tree-lined valley between the hills, bending left, to a green by the clubhouse | A bunker on the outside of the bend; a pond across the front of the green; bunkers left and behind |
+| 4 **Cliff Walk** | 4 | 356 | South along the clifftop from beside the clubhouse, the sea all down the left, then bending right (dogleg right) into the hills to a green above the cove | A bunker on the outside of the bend; bunkers short left and beyond the green |
+| 5 **Cove Carry** | 3 | 140 | West across a cove pond to a green tucked under the hills | The forced carry: the pond lies right across the line in; bunkers back right and left |
+| 6 **Long Pines** | 5 | 498 | The long one: north up a pine-lined valley between the far hills to a green under the big hill | A bunker right of where drives land; a cross bunker for the second to carry; bunkers short right and left of the green |
+| 7 **Hilltop Hop** | 3 | 122 | A short hop east over a hollow to a green in the big hill's shoulder | Bunkers short left and back right |
+| 8 **Ridge Run** | 4 | 289 | South along the ridge, bending right past a fairway bunker to a green in a dell | A bunker on the outside of the bend; bunkers short right and beyond |
+| 9 **Home Bend** | 4 | 290 | Home: east, then bending left (dogleg left) round a pond on the corner, back up to a green by the clubhouse. The short drive-and-pitch: drive the corner, pitch on | A pond in the corner; a bunker on the outside of it; bunkers short right and back left |
 
 ```mermaid
 flowchart LR
@@ -359,7 +365,23 @@ flowchart LR
     G2 --> T3[Tee 3]
     T3 -- "down the valley, pond in front" --> G3[Green 3]
     G3 --> C
+    C -. "All 9" .-> T4[Tee 4]
+    T4 -- "along the cliff, sea left, bends right" --> G4[Green 4 · above the cove]
+    G4 --> T5[Tee 5]
+    T5 -- "over the cove pond" --> G5[Green 5]
+    G5 --> T6[Tee 6]
+    T6 -- "up the pine valley, par 5" --> G6[Green 6 · under the big hill]
+    G6 --> T7[Tee 7]
+    T7 -- "a short hop east" --> G7[Green 7]
+    G7 --> T8[Tee 8]
+    T8 -- "down the ridge, bends right" --> G8[Green 8]
+    G8 --> T9[Tee 9]
+    T9 -- "bends left round the pond" --> G9[Green 9 · by the clubhouse]
+    G9 --> C
 ```
+
+- **The back six** (0.19.0) loop out from the clubhouse along the cliff to the south, west round the far hills, north up a valley, and back down the ridge to a ninth green beside the clubhouse. Each was checked by playing it: the drive the game sets up (aimed and clubbed at its `via` on a bend) finds the fairway, the approach from there finds the green, and a par 3's tee shot finds the green (`courses.test.mjs`).
+- **Light mode with nine holes:** a course's tees are three merged meshes (not four per tee), and only the green being played shows its read (grid and arrows), so the course costs no more draw calls than the three-hole one did (84 calls on the first tee, 81 on the third, against 91 and 82 before). Trees, palms and bushes more than 45 m behind the camera are left out of their instanced meshes when they're sorted (an instanced mesh is drawn whole if any of it shows), and in light mode so are those beyond 600 m, out in the haze. On the build server's software renderer every tee holds the old frame rate: 10.8 fps on the first, 10.1 on Long Pines looking up the whole resort (363k triangles), against 10.4–10.5 on the three-hole course.
 
 - **The ground** (`links.js`, through `terrain.js`, from Seaside's `land`): `coast` is the shore as a line of points (land to its west); `hills` are soft mounds; everything mown (fairways 32 m wide along each hole's `fairway` line, an apron round each green, tees, traps) is level at height 0 and the land rolls up into the hills away from it, so the holes run through valleys. The range's land is used north of z −55 and the course's south of −80, blended between. The range's own greens are gone from the range: it is only a range again.
 - **Sand** (`hole.sand` bunkers, lie `bunker`; the shore's beach, lie `sand`, a narrow strip that opens out in front of the second green: `beachWidth()`). A bunker is an ellipse with a lobed, irregular edge (`trapEdge()`, the same shape for the rules and the drawing), drawn as raked sand at ground level inside a raised grass lip, so it reads as a hollow; the beach is the ground itself, coloured sand, so nothing sits above where a golfer stands. a ball landing in it keeps 12% of its pace and stops almost dead (`sandKeep`, `sandRoll`). A shot out of sand goes two-thirds as far (`sandCarry`), except with the sand wedge; the game picks more club to allow for it, and the club card says so (*160 yd from sand*).
@@ -382,7 +404,7 @@ Played as real golf:
 - **On the green** (or its fringe, or just off it) the shot is a putt: the putter, the putting reader on the phone (`party.public.putting`), the help's read, the same scaled bar. Gimmes inside 3 ft.
 - **On screen:** the hole number, its par and the stroke top left; on the right the hole from above, painted from the real ground (sea, sand, fairway, green, hills) and turned so it plays up the card, with the pin and everyone's ball; the flag drawn bigger from far away. A ball that stops on another hole's green is *Wrong green!* and is played from there with a full club.
 - Every green is drawn like the practice green (grid and downhill arrows) and is part of the ground (`groundHeight()`). No tufts grow on a green, its fringe, a tee box or a trap.
-- **Next:** more holes (toward 9 along the coast), trees that block, wind, walking the crew to the ball.
+- **Next:** trees that block, wind, walking the crew to the ball.
 
 ## Audio
 Club swish, impact crack (brighter and with a chime for a pure full strike), ball whistle that follows its speed, landing thump (duller in the rough), target fanfares by ring with a cheer on a bullseye, a long-drive jingle, and a bouncy loop. On the green: a soft putter click, a hollow clunk and rattle with a little fanfare when it drops, and a clink when it lips out.
@@ -438,7 +460,8 @@ Club swish, impact crack (brighter and with a chime for a pure full strike), bal
 - `courses.test.mjs`: courses as data: Seaside's ground (every height and lie on a 3.7 × 3.3 m grid over the range and the course) and its shots (every club, face and aim from the range and each tee) match fingerprints taken from 0.17.0, before it was data; every course survives `JSON.stringify` (only data); playing Test Flats swaps the holes, par and ground (flat, no sea) and its patch is `ice`; a drive onto the ice runs more than twice as far as on its fairway; the picker hides the test course without `?testcourse`.
 - `minigolf.test.mjs`: the mini golf engine on its test holes: the holes are only data; over 1,000 putts at every angle and at full pace never pass through a wall (one flying over it off the jump may), and at no moment of any putt does the ball overlap the windmill, the gate or the bar; off a wall at the mirrored angle and slower; up the ramp onto the deck, and a gentle putt rolls back down; off the kicker over the pond with pace, into it without; in the tunnel's mouth and out beyond the wall, while straight up the middle meets the wall; the same putt at the same moment is the same, and timing decides whether it gets past the gate and the windmill (shut about a third of the time) and the bar; sand slows it; water is a penalty.
 - `tv.test.mjs` also plays mini golf (with `?minigolf`): a phone on the four test holes (aimed up the hole's own line from the tee, a splash and its penalty back on the tee, through the tunnel, a scorecard and a best), and the keyboard's meter, a controller's (a stubbed standard pad) and a mouse flick each taking a putt, with the aim turning past the green's 25°.
-- `tv.test.mjs` also covers the course picker (the phones' cards, the TV's card with the picture, holes, par and best round, Back, words that fit at every text size), Test Flats built only once it's picked and played through with its own bests, and old round bests carried over to Seaside.
+- `courses.test.mjs` also covers Seaside's two routes (front 3: par 11 and the old bests' key; all 9: par 34 and their own, the ground shaped by all nine either way) and the back six: laid out like the front (flat tees, raised greens, traps that lie as traps, two par 3s, three par 4s and a par 5 at lengths for their par) and played as golf (the drive the game sets up finds the fairway, the approach the green). The ground fingerprints now cover the range and the front three (the back six reshape the ground beyond them by design), and the shots that finish there: identical to 0.18.0.
+- `tv.test.mjs` also plays all nine with two phones (the holes in order, the cards, bests under `seaside-all` kept apart from the front 3's), and covers the course picker (the phones' cards, the TV's card with the picture, holes, par and best round, Back, words that fit at every text size), Test Flats built only once it's picked and played through with its own bests, and old round bests carried over to Seaside.
 - `phone.test.mjs`: the real phone page with faked sensors: SET and swing sends the shot, live angle, clubs and aim, the touch pad, someone else's turn, the called green in the Target challenge.
 - `terrain.test.mjs`: the range is flat (apart from the course's greens), hills left, sea right and past the end; a big slice splashes and stays in the sea, a hook lands on the hillside, a straight drive stays dry.
 - `tv.test.mjs`: the TV with fake phones: each player gets a different golfer (a latecomer the next one), a 7-iron goes 155, an open face curves right, turns and out-of-turn shots, a full called Target challenge with two players (the same greens in the same order for both, every ball aimed and clubbed for its green, the beam, hole card, map ring and phone line on the called green, *Called it!* on every ball, bests in `calledBest` with the old `targetsBest` untouched).

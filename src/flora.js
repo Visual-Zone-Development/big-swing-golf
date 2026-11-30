@@ -359,11 +359,20 @@ export function lodInstances(scene, { items, hi, lo, mat, tints, near = 70, ligh
   const colors = items.map((_, i) => new THREE.Color(tints[i % tints.length]))
   let light = false
   const last = new THREE.Vector3(Infinity, 0, 0)
+  const lastDir = new THREE.Vector3(0, 0, 0) // where the camera looks, along the ground (none: draw all round)
+  // An instanced mesh is drawn whole if any of it is on screen, so copies well behind the camera
+  // are left out (they'd cost triangles for nothing): more than BEHIND metres back.
+  const BEHIND = 45
+  // In light mode, copies far out in the haze (beyond FAR m) are left out too: the fog has all
+  // but hidden them, and a slow machine can't spare the triangles.
+  const FAR = 600
   function assign(cx, cz) {
     const n = [0, 0]
     const limit = light ? Math.ceil(items.length * lightShare) : items.length
     for (let i = 0; i < limit; i++) {
       const it = items[i]
+      if ((it.x - cx) * lastDir.x + (it.z - cz) * lastDir.z < -BEHIND) continue
+      if (light && cx !== Infinity && (it.x - cx) ** 2 + (it.z - cz) ** 2 > FAR * FAR) continue
       const k = light || (it.x - cx) ** 2 + (it.z - cz) ** 2 > near * near ? 1 : 0
       meshes[k].setMatrixAt(n[k], matrices[i])
       meshes[k].setColorAt(n[k], colors[i])
@@ -378,10 +387,15 @@ export function lodInstances(scene, { items, hi, lo, mat, tints, near = 70, ligh
   }
   return {
     meshes,
-    /** Re-sort the copies when the camera has moved more than a few metres. */
-    update(camera) {
-      if (camera && (camera.x - last.x) ** 2 + (camera.z - last.z) ** 2 < 16) return
+    /**
+     * Re-sort the copies when the camera has moved more than a few metres or turned more than a
+     * few degrees (dir: where it looks, three.js space; leave it out to draw them all round).
+     */
+    update(camera, dir = null) {
+      const flat = dir ? new THREE.Vector3(dir.x, 0, dir.z).normalize() : new THREE.Vector3()
+      if (camera && (camera.x - last.x) ** 2 + (camera.z - last.z) ** 2 < 16 && flat.dot(lastDir) > 0.99 && (dir !== null) === lastDir.lengthSq() > 0) return
       if (camera) last.copy(camera)
+      lastDir.copy(flat)
       assign(last.x, last.z)
     },
     setLight(on) {

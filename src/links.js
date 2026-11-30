@@ -3,7 +3,7 @@
 // it for the holes. Plain numbers (no drawing), shared by the ball's physics and the scenery through
 // terrain.js. Game space: x right of the range's tee, z downrange, metres; the course lies at z
 // below about −80.
-import { APRON, DEF, distToLine, ellipseReach, FAIRWAY_HALF, HOLES, LAND } from './course.js'
+import { ALL_HOLES, APRON, DEF, distToLine, ellipseReach, FAIRWAY_HALF, LAND } from './course.js'
 import { greenReach } from './green.js'
 
 /** Where the range's ground gives way to the course's: all range above FROM, all course below TO. */
@@ -67,7 +67,7 @@ export function beachWidth(x, z) {
  */
 export function mownDistance(x, z) {
   let d = Infinity
-  for (const h of HOLES) {
+  for (const h of ALL_HOLES) {
     if (h.fairway.length) d = Math.min(d, distToLine(x, z, h.fairway) - FAIRWAY_HALF)
     d = Math.min(d, (greenReach(x, z, h.green) - APRON) * Math.min(h.green.rx, h.green.rz))
     d = Math.min(d, Math.hypot(x - h.tee.x, z - h.tee.z) - 6)
@@ -97,7 +97,7 @@ export function linksHeight(x, z) {
 
 /** Down in a pond (m, 0 outside): deep enough to be water, with a short bank. */
 export function pondDip(x, z) {
-  for (const h of HOLES) for (const e of h.water) {
+  for (const h of ALL_HOLES) for (const e of h.water) {
     const r = ellipseReach(x, z, e)
     if (r < 1) return -3 * smooth(1, 0.88, r)
   }
@@ -112,11 +112,11 @@ export function pondDip(x, z) {
 export function linksLie(x, z) {
   const shore = shoreDistance(x, z)
   if (shore < -1.5) return 'water'
-  for (const h of HOLES) for (const e of h.water) if (ellipseReach(x, z, e) < 1) return 'water'
-  for (const h of HOLES) for (const e of h.sand) if (ellipseReach(x, z, e) < 1) return 'bunker'
+  for (const h of ALL_HOLES) for (const e of h.water) if (ellipseReach(x, z, e) < 1) return 'water'
+  for (const h of ALL_HOLES) for (const e of h.sand) if (ellipseReach(x, z, e) < 1) return 'bunker'
   // The course's own lies (ice, lava…): patches named in its holes.
-  for (const h of HOLES) for (const e of h.patches ?? []) if (ellipseReach(x, z, e) < 1) return e.lie
-  for (const h of HOLES) {
+  for (const h of ALL_HOLES) for (const e of h.patches ?? []) if (ellipseReach(x, z, e) < 1) return e.lie
+  for (const h of ALL_HOLES) {
     if (h.fairway.length && distToLine(x, z, h.fairway) < FAIRWAY_HALF) return 'fairway'
     if (greenReach(x, z, h.green) < APRON) return 'fairway'
   }

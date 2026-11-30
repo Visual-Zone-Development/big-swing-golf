@@ -33,6 +33,7 @@ import { readPhoneSwing, settle, strike, strokePower } from './shot.js'
 import { fairwayHalf, groundHeight, lieAt } from './terrain.js'
 import { ALL_HOLES, clubFor, COURSE, courseStandings, DEF, HOLES, holeYards, MAX_STROKES, nextToPlay, roundTotal, routesOf, scoreName, toPar, useCourse, yardsToPin } from './course.js'
 import { courseById, pickable } from './courses/index.js'
+import { CODE_LETTERS, generateCourse, genId, parseGenId, randomCode } from './generator.js'
 import { lieRule } from './links.js'
 import { miniRoll, placeHole, toWall } from './minigolf.js'
 import { BOARDWALK, TEST_HOLES } from './minigolf-holes.js'
@@ -154,7 +155,7 @@ const state = {
   tipsGame: false, // this Line-up shows the safety tips (someone hasn't read them yet this party)
   lineupTime: 0
 }
-window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get coursePickMenu() { return coursePickMenu }, get routePickMenu() { return routePickMenu() }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout }, get miniHole() { return isMini() ? miniHole() : null } }
+window.__game = { state, TUNING, CLUBS, party, settings, save, view, get titleMenu() { return titleMenu }, get wardrobeMenu() { return wardrobeMenu }, get pickMenu() { return pickMenu }, get coursePickMenu() { return coursePickMenu }, get routePickMenu() { return routePickMenu() }, get randomMenu() { return randomMenu }, get codeMenu() { return codeMenu }, get gen() { return gen }, get course() { return COURSE }, get pauseMenu() { return pauseMenu }, get overMenu() { return overMenu }, get pauseButton() { return PAUSE_BUTTON }, get settingsMenu() { return settingsScreen.menu }, get overflow() { return overflow }, get hud() { return hud }, get lineup() { return lineupLayout }, get miniHole() { return isMini() ? miniHole() : null } }
 const debug = new URLSearchParams(location.search).has('debug')
 
 const MODES = [
@@ -246,6 +247,8 @@ const coursePickMenu = createMenu(
       const all = routes[routes.length - 1]
       return { id: c.id, label: c.name, sub: routes.length > 1 ? `${routes.map((r) => r.holes.length).join(' or ')} holes` : `${all.holes.length} holes · par ${all.par}`, icon: c.icon }
     }),
+    // A course the game lays out (generator.js), from a code anyone can share.
+    { id: 'random', label: 'Random course', sub: 'A new one every time, or a friend\'s code', icon: '🎲' },
     { id: 'back', label: 'Back' }
   ],
   { y: 250, width: 330, height: 70, gap: 12, accent: GOLD }
@@ -257,6 +260,66 @@ const routePickMenus = new Map(
     .map((c) => [c.id, createMenu([...routesOf(c).map((r) => ({ id: `${c.id}:${r.id}`, label: r.name, sub: `${r.holes.length} holes · par ${r.par}`, icon: c.icon })), { id: 'back', label: 'Back' }], { y: 250, width: 330, height: 70, gap: 12, accent: GOLD })])
 )
 const routePickMenu = () => routePickMenus.get(state.pickCourse)
+/**
+ * Random course (generator.js): the course on offer (its code and length), and every one laid out
+ * this session, by id. A course is laid out the first time it's asked for (about a quarter of a
+ * second for nine holes), then kept.
+ */
+const gen = { code: null, holes: 9 }
+const genCourses = new Map()
+/** The generated course for a code and length (laid out the first time), or null if none can be. */
+function genCourse(code = gen.code, holes = gen.holes) {
+  const id = genId(code, holes)
+  if (!genCourses.has(id)) {
+    try {
+      genCourses.set(id, generateCourse(code, holes))
+    } catch {
+      return null // (every code tried in the tests makes one; this is for safety)
+    }
+  }
+  return genCourses.get(id)
+}
+/** Offer a new course: a fresh code that makes one. */
+function rollCourse() {
+  do gen.code = randomCode()
+  while (!genCourse())
+  syncRandomMenu()
+}
+/** "Random course": play the course on offer, its length, another one, or one from a code. */
+const randomMenu = createMenu(
+  [
+    { id: 'play', label: 'Play', sub: '', icon: '🎲' },
+    { id: 'holes', label: 'Holes', type: 'choice', value: 9, options: [{ value: 9, label: '9 holes' }, { value: 3, label: '3 holes' }], onChange: (v) => {
+      gen.holes = v
+      if (!genCourse()) rollCourse()
+      syncRandomMenu()
+      publish()
+    } },
+    { id: 'another', label: 'Another course', icon: '🎲' },
+    { id: 'code', label: 'Enter a code' },
+    { id: 'back', label: 'Back' }
+  ],
+  { y: 250, width: 330, height: 70, gap: 12, accent: GOLD }
+)
+/** The Play tile names the course on offer: 'Play Course 4F7K', '9 holes · par 34'. */
+function syncRandomMenu() {
+  const def = genCourse()
+  const play = randomMenu.items.find((i) => i.id === 'play')
+  play.label = `Play ${def.name}`
+  play.sub = `${def.holes.length} holes · par ${def.holes.reduce((a, h) => a + h.par, 0)}`
+  randomMenu.items.find((i) => i.id === 'holes').value = gen.holes
+}
+/** "Enter a code": its four letters, each changed with left and right, then use it. */
+const codeMenu = createMenu(
+  [
+    ...[0, 1, 2, 3].map((k) => ({ id: `letter${k}`, label: `Letter ${k + 1}`, type: 'choice', value: CODE_LETTERS[0], options: [...CODE_LETTERS].map((ch) => ({ value: ch, label: ch })), onChange: () => publish() })),
+    { id: 'use', label: 'Use this code' },
+    { id: 'back', label: 'Back' }
+  ],
+  { y: 250, width: 330, height: 58, gap: 10, accent: GOLD }
+)
+/** The code being entered. */
+const enteredCode = () => [0, 1, 2, 3].map((k) => codeMenu.value(`letter${k}`)).join('')
 /** The level of whoever is up (labelled with their name when the menu opens): any seat can change it mid-game. */
 const PAUSE_LEVEL = { id: 'level', label: 'Difficulty', type: 'choice', value: 'normal', options: LEVEL_OPTIONS, onChange: (v) => seat() && pickLevel(seat(), v) }
 const pauseMenu = createMenu(
@@ -324,6 +387,8 @@ function layout() {
   pickMenu.place({ x: RAIL.w / 2, y: 236 + DY })
   coursePickMenu.place({ x: RAIL.w / 2, y: 236 + DY })
   for (const m of routePickMenus.values()) m.place({ x: RAIL.w / 2, y: 236 + DY })
+  randomMenu.place({ x: RAIL.w / 2, y: 236 + DY })
+  codeMenu.place({ x: RAIL.w / 2, y: 236 + DY })
   pauseMenu.place({ x: RAIL.w / 2, y: 206 + DY + pauseLift })
   overMenu.place({ x: W / 2, y: 560 + DY })
   settingsScreen.place({ x: W / 2, y: 190 + DY })
@@ -1274,7 +1339,8 @@ function openPick(from) {
 }
 /** The course was picked: which course? (the last one played highlighted) */
 function openCoursePick() {
-  coursePickMenu.select(String(settings.data.course ?? DEF.id).split(':')[0])
+  const last = String(settings.data.course ?? DEF.id).split(':')[0]
+  coursePickMenu.select(parseGenId(last) ? 'random' : last)
   state.screen = 'coursePick'
   sfx.blip()
   publish()
@@ -1282,9 +1348,21 @@ function openCoursePick() {
 /** A picker tile's id ('seaside:all') as its course and route. */
 function pickedCourse(id) {
   const [cid, rid] = String(id).split(':')
-  const def = courseById(cid)
+  const g = parseGenId(cid)
+  const def = (g && genCourse(g.code, g.holes)) || courseById(cid)
   const routes = routesOf(def)
   return { def, route: routes.find((r) => r.id === rid) ?? routes[0] }
+}
+/** Random course: the last generated course played (its code and length), or a new one. */
+function openRandomPick() {
+  const last = parseGenId(String(settings.data.course ?? '').split(':')[0])
+  if (last) Object.assign(gen, { code: last.code, holes: last.holes })
+  if (!gen.code || !genCourse()) rollCourse()
+  syncRandomMenu()
+  randomMenu.select('play')
+  state.screen = 'randomPick'
+  sfx.blip()
+  publish()
 }
 /** The course's name with its route: 'Seaside · All 9' ('Test Flats' with only one route). */
 const courseName = () => (COURSE.route ? `${COURSE.name} · ${COURSE.route}` : COURSE.name)
@@ -1370,7 +1448,8 @@ function update(dt) {
         state.screen = 'pick'
         sfx.blip(true)
         publish()
-      } else if (choice && routePickMenus.has(choice)) {
+      } else if (choice === 'random') openRandomPick()
+      else if (choice && routePickMenus.has(choice)) {
         // How many holes? (the last way round played highlighted)
         state.pickCourse = choice
         routePickMenu().select(String(settings.data.course ?? '').startsWith(`${choice}:`) ? settings.data.course : `${choice}:${routesOf(courseById(choice))[0].id}`)
@@ -1378,6 +1457,49 @@ function update(dt) {
         sfx.blip()
         publish()
       } else if (choice) playCourse(choice)
+      break
+    }
+    case 'randomPick': {
+      const choice = randomMenu.update(phoneMenus.input(randomMenu), dt)
+      if (choice === 'back') {
+        state.screen = 'coursePick'
+        sfx.blip(true)
+        publish()
+      } else if (choice === 'play') playCourse(`${genId(gen.code, gen.holes)}:all`)
+      else if (choice === 'another') {
+        rollCourse()
+        sfx.blip()
+        publish()
+      } else if (choice === 'code') {
+        // Start from the code on offer.
+        ;[...gen.code].forEach((ch, k) => (codeMenu.items[k].value = ch))
+        codeMenu.select('letter0')
+        state.screen = 'codePick'
+        sfx.blip()
+        publish()
+      }
+      break
+    }
+    case 'codePick': {
+      const choice = codeMenu.update(phoneMenus.input(codeMenu), dt)
+      if (choice === 'back') {
+        state.screen = 'randomPick'
+        sfx.blip(true)
+        publish()
+      } else if (choice === 'use') {
+        const was = gen.code
+        gen.code = enteredCode()
+        if (genCourse()) {
+          syncRandomMenu()
+          randomMenu.select('play')
+          state.screen = 'randomPick'
+          sfx.blip()
+        } else {
+          gen.code = was
+          sfx.blip(true)
+        }
+        publish()
+      }
       break
     }
     case 'routePick': {
@@ -1500,6 +1622,8 @@ function publish() {
   else if (state.screen === 'pick') phoneMenus.publish(pickMenu, 'What are we playing?')
   else if (state.screen === 'coursePick') phoneMenus.publish(coursePickMenu, 'Which course?')
   else if (state.screen === 'routePick') phoneMenus.publish(routePickMenu(), 'How many holes?')
+  else if (state.screen === 'randomPick') phoneMenus.publish(randomMenu, 'Random course')
+  else if (state.screen === 'codePick') phoneMenus.publish(codeMenu, `Code ${enteredCode()}`)
   else phoneMenus.publish(null)
   // Target challenge: the green called for this ball, for every phone.
   const cg = calledGreen(s)
@@ -1554,7 +1678,7 @@ function draw(dt) {
   const sh = state.shot
   const lineup = inGame && state.phase === 'lineup' && state.screen !== 'gameover'
   const P = inGame && isPutting() ? puttOf(s) : null
-  let mode = state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick' || state.screen === 'routePick' || state.screen === 'lobby' || (state.screen === 'settings' && state.from === 'title') ? 'title' : 'overview'
+  let mode = state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick' || state.screen === 'routePick' || state.screen === 'randomPick' || state.screen === 'codePick' || state.screen === 'lobby' || (state.screen === 'settings' && state.from === 'title') ? 'title' : 'overview'
   if (inGame && s && P) mode = state.phase === 'flight' ? 'roll' : state.phase === 'result' ? 'rolled' : 'putt'
   else if (inGame && s) mode = state.phase === 'flight' ? 'flight' : state.phase === 'result' ? 'landed' : 'address'
   const pts = sh ? (sh.putt ? sh.roll.points : sh.result.flight.points) : []
@@ -1612,7 +1736,7 @@ function draw(dt) {
   const soft = state.screen === 'paused' ? 'blur(4px) brightness(0.62) saturate(0.85)' : ''
   if (glCanvas.style.filter !== soft) glCanvas.style.filter = soft
 
-  if (state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick' || state.screen === 'routePick') drawTitle()
+  if (state.screen === 'title' || state.screen === 'wardrobe' || state.screen === 'pick' || state.screen === 'coursePick' || state.screen === 'routePick' || state.screen === 'randomPick' || state.screen === 'codePick') drawTitle()
   else if (state.screen === 'settings') {
     drawSettings()
   } else if (state.screen === 'lobby') {
@@ -1749,7 +1873,8 @@ function railTiles(menu, rs, wardrobe = false) {
     ctx.roundRect(r.x, r.y, r.w, r.h, 20)
     ctx.fill()
     ctx.restore()
-    railIcon((menu === coursePickMenu || menu === routePickMenu()) && it.id !== 'back' ? 'course' : it.id === 'mini' ? 'putting' : it.id, r.x + 14, r.y + r.h / 2 - 21, on) // a course's tile: the course flag
+    const icon = (menu === coursePickMenu || menu === routePickMenu()) && it.id !== 'back' && it.id !== 'random' ? 'course' : menu === codeMenu && it.type ? 'code' : it.id === 'mini' ? 'putting' : it.id === 'play' ? 'course' : it.id
+    railIcon(icon, r.x + 14, r.y + r.h / 2 - 21, on) // a course's tile: the course flag
     const ink = on ? '#0b1a36' : INK
     const room = r.w - 70 - 16
     if (it.type) {
@@ -1783,6 +1908,9 @@ const TITLE_CARD = {
   settings: { title: 'Settings', text: 'Sound, text size, graphics, swing power, and how much help with straight shots and putts.' },
   [QUIT_TO_LIBRARY]: { title: 'Back to your games', text: 'Leave Big Swing Golf for the library. Your bests and outfits are saved.' }
 }
+/** Random course's tile, and a code not yet laid out. */
+const RANDOM_CARD = { title: 'A course nobody has played', text: 'The game lays out a new course on the coast, 3 or 9 holes, every one played through first to be sure it can be. Each has a code: share it, and anyone can play the same one.' }
+const CODE_CARD = (code) => ({ title: `Code ${code}`, text: 'Every code is a course: the same code always lays out the same holes, on any machine. Change the letters, then Use this code.' })
 const MODE_TEXT = {
   practice: 'Hit as many as you like and see every number: carry, curve, club speed, tempo.',
   targets: 'Ten balls each. Every ball, we call a green: land on it for double points. Further greens are worth more.',
@@ -1797,9 +1925,11 @@ const MODE_TEXT = {
 function drawTitle() {
   const wardrobe = state.screen === 'wardrobe'
   const routes = state.screen === 'routePick'
-  const courses = state.screen === 'coursePick' || routes
+  const random = state.screen === 'randomPick'
+  const coding = state.screen === 'codePick'
+  const courses = state.screen === 'coursePick' || routes || random || coding
   const picking = state.screen === 'pick' || courses
-  const menu = wardrobe ? wardrobeMenu : routes ? routePickMenu() : courses ? coursePickMenu : picking ? pickMenu : titleMenu
+  const menu = wardrobe ? wardrobeMenu : routes ? routePickMenu() : random ? randomMenu : coding ? codeMenu : courses ? coursePickMenu : picking ? pickMenu : titleMenu
   // The rail.
   ctx.save()
   ctx.fillStyle = 'rgba(11,26,54,0.95)'
@@ -1812,6 +1942,12 @@ function drawTitle() {
   if (routes) {
     text('How many', 34, 96 + DY, lilita(54), GOLD, 'left')
     text('holes?', 34, 156 + DY, lilita(54), LIME, 'left')
+  } else if (random) {
+    text('Random', 34, 96 + DY, lilita(54), GOLD, 'left')
+    text('course', 34, 156 + DY, lilita(54), LIME, 'left')
+  } else if (coding) {
+    text('Enter a', 34, 96 + DY, lilita(54), GOLD, 'left')
+    text(`code ${enteredCode()}`, 34, 156 + DY, lilita(54), LIME, 'left')
   } else if (courses) {
     text('Which', 34, 96 + DY, lilita(54), GOLD, 'left')
     text('course?', 34, 156 + DY, lilita(54), LIME, 'left')
@@ -1829,8 +1965,15 @@ function drawTitle() {
   if (wardrobe) return
   const sel = menu.selected?.id
   if (picking && sel === 'back') return
-  if (courses) return courseCard(routes ? pickedCourse(sel) : { ...pickedCourse(`${sel}:${routesOf(courseById(sel)).at(-1).id}`), whole: true }) // a course: all of it
-  const card = picking ? { title: MODES.find((m) => m.value === sel)?.title, text: MODE_TEXT[sel] } : (TITLE_CARD[sel] ?? TITLE_CARD.party)
+  // A generated course: the one on offer (Random course); while a code is entered, that code's once
+  // it has been laid out (laying one out takes a moment, too long for every letter).
+  const entered = coding && genCourses.get(genId(enteredCode(), gen.holes))
+  if (random || entered) {
+    const def = entered || genCourse()
+    return courseCard({ def, route: routesOf(def)[0] })
+  }
+  if (courses && !coding && sel !== 'random') return courseCard(routes ? pickedCourse(sel) : { ...pickedCourse(`${sel}:${routesOf(courseById(sel)).at(-1).id}`), whole: true }) // a course: all of it
+  const card = coding ? CODE_CARD(enteredCode()) : sel === 'random' ? RANDOM_CARD : picking ? { title: MODES.find((m) => m.value === sel)?.title, text: MODE_TEXT[sel] } : (TITLE_CARD[sel] ?? TITLE_CARD.party)
   const x = RAIL.w + 46
   const w = W - x - 48
   const cs = ts()
@@ -2384,6 +2527,30 @@ function railIcon(id, x, y, on) {
     ctx.lineTo(10, -10)
     ctx.lineTo(10, 10)
     ctx.closePath()
+  } else if (id === 'random' || id === 'another') {
+    // A die, showing five.
+    ctx.roundRect(-10, -10, 20, 20, 5)
+    ctx.stroke()
+    ctx.beginPath()
+    for (const [dx, dy] of [[-5, -5], [5, -5], [0, 0], [-5, 5], [5, 5]]) ctx.moveTo(dx + 1.6, dy), ctx.arc(dx, dy, 1.6, 0, Math.PI * 2)
+    ctx.fill()
+  } else if (id === 'code') {
+    // A ticket: a code to share.
+    ctx.roundRect(-12, -7, 24, 14, 3)
+    ctx.moveTo(-6, -2)
+    ctx.lineTo(-6, 2)
+    ctx.moveTo(-1, -2)
+    ctx.lineTo(-1, 2)
+    ctx.moveTo(4, -2)
+    ctx.lineTo(4, 2)
+  } else if (id === 'holes') {
+    // Three flags in a row.
+    for (const dx of [-8, 0, 8]) {
+      ctx.moveTo(dx - 2, 9)
+      ctx.lineTo(dx - 2, -7)
+      ctx.lineTo(dx + 3, -4)
+      ctx.lineTo(dx - 2, -2)
+    }
   } else if (id === 'done') {
     ctx.moveTo(-8, 0)
     ctx.lineTo(-2, 6)

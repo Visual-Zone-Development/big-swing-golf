@@ -463,6 +463,13 @@ void main(){
   }
   /** Show this course (the one course.js is playing: useCourse(def) first), building it the first time. */
   function setCourse(def = DEF, rand = rng(97 + def.id.length), land = null) {
+    // A generated course (generator.js) is let go once another is played: there's no end of them.
+    for (const [id, c] of courses) {
+      if (id === def.id || !c.def.generated) continue
+      scene.remove(c.group)
+      c.group.traverse((o) => o.geometry?.dispose())
+      courses.delete(id)
+    }
     if (!courses.has(def.id)) courses.set(def.id, buildCourse(def, rand, land))
     for (const [id, c] of courses) c.group.visible = id === def.id
     active = courses.get(def.id)

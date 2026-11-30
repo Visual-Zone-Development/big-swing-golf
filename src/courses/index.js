@@ -19,11 +19,26 @@
 //   }
 //   lies?: { id: { name, color, land, bounce, roll, rollScale, carry, penalty } }   lies of its own (lieRule)
 //   dressing?: { valleys: [hole index], farTrees, palms, lighthouse: {x, z}, clubhouse: {x, z, rot},
-//                huts: [[x, z, turn]] }
+//                huts: [[x, z, turn]], trees: 'pine', bushes: false, tufts: false, lanterns,
+//                lodge: {x, z, rot}, skiLift: { from, to }, scatter, scatterPalms, rocks,
+//                volcano: { x, z, r, h }, bridges: [{ x, z, rot, len }] }
+//   holes[].vents?: steam vents [{ x, z, phase }] (flight.js: they puff on TUNING.vents' timing)
+//   palette.bunker, palette.bunkerLip: [face, crest]  the bunkers' colour (the volcano's black ash)
+//   lies[].glow: a lie lit from within (lava); with penalty it sinks the ball
+//   routes?: [{ id, name, holes: [indices], key? }]   ways round (Seaside: the front 3 or all 9)
+//   lieMap?: { builtIn: own }  call a built-in lie by one of its own (the snow course: rough → snow)
+//   palette?: { rough, hillLow, hillHigh, sand, wetSand }  its ground's colours
+//   holes[].lift?             the tee this high (m): the hole is played downhill to its green
+//   world?: another place's sky, haze, sea, ground, light and music (scenery.js setWorld,
+//           lighting.js setWorld, sfx.js setMusic): { range: false, sea: false | true | 'open',
+//           clouds, snow, ground, sky: { top, horizon, stars, aurora }, fog: { color, near, far },
+//           light: { sun, fill, rim, exposure, sky }, music: { roots, bpm, voice, bells } }
 import seaside from './seaside.js'
 import testFlats from './test-flats.js'
+import snow from './snow.js'
+import volcano from './volcano.js'
 
-export const COURSES = [seaside, testFlats]
+export const COURSES = [seaside, snow, volcano, testFlats]
 
 /** The courses players can pick: the hidden ones only with ?testcourse in the address. */
 export function pickable(search = globalThis.location?.search ?? '') {

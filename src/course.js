@@ -10,27 +10,47 @@ import { YD } from './tuning.js'
 import seaside from './courses/seaside.js'
 
 /**
- * The course being played (courses/*.js: a course is only data), and its holes, in the order
- * they're played. Live bindings: useCourse() swaps them, and everything that reads HOLES, COURSE or
- * LAND (here, links.js, terrain.js, scenery.js, the game) follows. Seaside until another is picked.
+ * The course being played (courses/*.js: a course is only data). Live bindings: useCourse() swaps
+ * them, and everything that reads them (here, links.js, terrain.js, scenery.js, the game) follows.
+ * Seaside until another is picked.
+ *   DEF        the course
+ *   ALL_HOLES  all its holes: the ground is shaped by every one of them, whichever are played
+ *   HOLES      the holes being played, in order: the route's (Seaside: the front 3, or all 9)
+ *   LAND       its ground
+ *   COURSE     { id, key (its bests' save key), name, route (its name, '' with only one), par }
  */
 export let DEF = seaside
+export let ALL_HOLES = seaside.holes
 export let HOLES = seaside.holes
 export let LAND = seaside.land
-/** The course as a whole: its id, name and par. */
-export let COURSE = { id: seaside.id, name: seaside.name, par: 0 }
+export let COURSE = { id: seaside.id, key: seaside.id, name: seaside.name, route: '', par: 0 }
 
-/** Play this course (a courses/*.js object) from now on. */
-export function useCourse(def) {
+/**
+ * A course's routes: its own `routes` ({ id, name, holes: [indices], key? }), or every hole as one.
+ * A route's bests are saved under its `key`: the course's id for a course with one route, else
+ * `<id>-<route id>` unless it says otherwise (Seaside's front 3 keep the bests from before it had 9).
+ */
+export function routesOf(def) {
+  const routes = def.routes ?? [{ id: 'all', name: '', holes: def.holes.map((_, i) => i), key: def.id }]
+  return routes.map((r) => ({ ...r, key: r.key ?? `${def.id}-${r.id}`, par: r.holes.reduce((a, i) => a + def.holes[i].par, 0) }))
+}
+
+/** Play this course (a courses/*.js object), on one of its routes (its first by default), from now on. */
+export function useCourse(def, routeId = null) {
   for (const h of def.holes) {
+    // An uphill hole (a negative lift) has its green up the slope: it sits that high (links.js liftAt).
+    h.green.raise = h.lift < 0 ? -h.lift : 0
     for (const e of h.sand) e.wobble ??= 1
     for (const e of h.water) e.wobble ??= 0.45
     for (const e of (h.patches ??= [])) e.wobble ??= 0.45
   }
+  const routes = routesOf(def)
+  const route = routes.find((r) => r.id === routeId) ?? routes[0]
   DEF = def
-  HOLES = def.holes
+  ALL_HOLES = def.holes
+  HOLES = route.holes.map((i) => def.holes[i])
   LAND = def.land
-  COURSE = { id: def.id, name: def.name, par: def.holes.reduce((a, h) => a + h.par, 0) }
+  COURSE = { id: def.id, key: route.key, name: def.name, route: route.name, routeId: route.id, par: route.par }
   return def
 }
 useCourse(seaside)

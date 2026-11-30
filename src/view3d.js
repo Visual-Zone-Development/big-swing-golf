@@ -250,6 +250,8 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
    */
   let lastMode = ''
   const miniHoles = new Map() // a mini golf hole (minigolf.js) → its 3D (minigolf-view.js)
+  let currentWorld = null // the course's world being shown (null: the resort's)
+  const lookDir = new THREE.Vector3() // where the camera looks, for the flora's culling
   function draw(o) {
     clock += o.dt
     const aimRad = ((o.aim ?? 0) * Math.PI) / 180
@@ -263,6 +265,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
     const tee = o.tee ?? { x: 0, z: 0 }
     const teeY = o.tee ? groundHeight(tee.x, tee.z) : 0
     scenery.setPutting(Boolean(P) && G === GREEN)
+    scenery.readGreen(o.flag?.green ?? null) // the course: only the hole being played shows its read
     // Mini golf: its hole (built the first time it's played), its toys posed from the hole's clock.
     const MH = G?.mini ?? null
     for (const [h, built] of miniHoles) built.group.visible = h === MH
@@ -365,7 +368,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
         g.pose({ at: { x, y: groundHeight(x, z), z: -z, face: -1.2 - d }, dt: o.dt, face: def.face ?? 'idle', gaze: o.ball ? watch : null })
       } else g.pose({ at: { x: WAIT[i].x, z: WAIT[i].z, face: -1.2 }, dt: o.dt, face: def.face ?? 'idle', gaze: o.ball ? watch : null })
     })
-    scenery.update(o.dt, o.lit ?? -1, camera.position, o.called ?? -1)
+    scenery.update(o.dt, o.lit ?? -1, camera.position, o.called ?? -1, camera.getWorldDirection(lookDir), o.ventClock ?? 0)
     // Ball
     const b = o.ball ?? { x: tee.x, y: teeY + 0.13, z: tee.z }
     toV(b, ball.position)
@@ -543,6 +546,19 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
       if (Math.abs(k - sharp) < 0.01) return
       sharp = k
       applyRatio()
+    },
+    /** Another place's world (a course's `world`: sky, haze, sea, ground, light), or null for the resort's. */
+    setWorld(world) {
+      if (world === currentWorld) return
+      currentWorld = world
+      scenery?.setWorld(world)
+      lighting.setWorld(world?.light ?? null)
+    },
+    get world() {
+      return currentWorld
+    },
+    get worldState() {
+      return scenery?.worldState ?? null
     },
     /** Play another course (useCourse(def) first): its scenery is built the first time, then shown. */
     setCourse(def) {

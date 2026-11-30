@@ -101,6 +101,175 @@ const holes = [
       { x: -130, z: -348, rx: 8.5, rz: 4.6, rot: 0 } // behind it
     ],
     water: [{ x: -136, z: -288, rx: 23, rz: 12, rot: 0 }] // carry it, lay up, or skirt it on the left
+  },
+  // ---- the back six (0.19.0): out from the clubhouse along the cliff, round the far hills, home ----
+  {
+    // South along the clifftop from beside the clubhouse, the sea all down the left, then bending
+    // right into the hills to a green above the cove.
+    name: 'Cliff Walk',
+    par: 4,
+    tee: { x: -100, z: -425 },
+    via: { x: -180, z: -620 }, // where a full drive comes down, at the bend
+    fairway: [{ x: -100, z: -425 }, { x: -180, z: -620 }, { x: -275, z: -690 }],
+    green: {
+      x: -275,
+      z: -690,
+      rx: 13,
+      rz: 11.5,
+      fringe: 0.22,
+      base: 0.35,
+      tilt: [0.012, -0.008],
+      bumps: [
+        { x: -4, z: 2, h: 0.12, r: 3 },
+        { x: 4, z: -3, h: -0.1, r: 2.8 }
+      ]
+    },
+    cup: { x: -272, z: -688 },
+    sand: [
+      { x: -206, z: -652, rx: 11, rz: 6, rot: -35 }, // on the outside of the bend
+      { x: -258, z: -706, rx: 6, rz: 4.2, rot: 20 }, // short left of the green
+      { x: -292, z: -675, rx: 4.5, rz: 7, rot: 0 } // beyond it
+    ],
+    water: []
+  },
+  {
+    // West across a cove pond to a green tucked under the hills: carry it or get wet.
+    name: 'Cove Carry',
+    par: 3,
+    tee: { x: -300, z: -705 },
+    fairway: [],
+    green: {
+      x: -400,
+      z: -630,
+      rx: 12,
+      rz: 11,
+      fringe: 0.22,
+      base: 0.3,
+      tilt: [-0.01, 0.012],
+      bumps: [
+        { x: 3, z: -3, h: 0.14, r: 2.6 },
+        { x: -4, z: 3, h: -0.08, r: 3 }
+      ]
+    },
+    cup: { x: -402, z: -628 },
+    sand: [
+      { x: -386, z: -612, rx: 6, rz: 4, rot: 30 }, // back right
+      { x: -419, z: -642, rx: 4.2, rz: 6.5, rot: 10 } // left of the green
+    ],
+    water: [{ x: -352, z: -669, rx: 24, rz: 14, rot: -37 }] // right across the line in
+  },
+  {
+    // The long one: north up a pine-lined valley between the far hills, a cross bunker to clear
+    // with the second, to a green under the big hill.
+    name: 'Long Pines',
+    par: 5,
+    tee: { x: -420, z: -600 },
+    via: { x: -440, z: -380 }, // a full drive, straight up the valley
+    fairway: [{ x: -420, z: -600 }, { x: -440, z: -380 }, { x: -410, z: -150 }],
+    green: {
+      x: -410,
+      z: -150,
+      rx: 13.5,
+      rz: 12,
+      fringe: 0.22,
+      base: 0.4,
+      tilt: [0.01, 0.012],
+      bumps: [
+        { x: 3, z: 3, h: 0.16, r: 3 },
+        { x: -5, z: -2, h: -0.1, r: 2.8 }
+      ]
+    },
+    cup: { x: -408, z: -148 },
+    sand: [
+      { x: -421, z: -358, rx: 10, rz: 6, rot: 15 }, // right of where drives land
+      { x: -430, z: -255, rx: 12, rz: 5, rot: 80 }, // across the fairway, for the second to carry
+      { x: -393, z: -166, rx: 6, rz: 4.2, rot: -20 }, // short right of the green
+      { x: -428, z: -136, rx: 4.5, rz: 6, rot: 0 } // left of it
+    ],
+    water: []
+  },
+  {
+    // A short hop east over a hollow to a green in the big hill's shoulder.
+    name: 'Hilltop Hop',
+    par: 3,
+    tee: { x: -385, z: -120 },
+    fairway: [],
+    green: {
+      x: -275,
+      z: -150,
+      rx: 11,
+      rz: 10,
+      fringe: 0.22,
+      base: 0.35,
+      tilt: [-0.012, -0.01],
+      bumps: [
+        { x: -3, z: 2, h: 0.12, r: 2.6 },
+        { x: 3, z: -3, h: -0.09, r: 2.6 }
+      ]
+    },
+    cup: { x: -277, z: -149 },
+    sand: [
+      { x: -290, z: -166, rx: 6, rz: 4, rot: -25 }, // short left
+      { x: -262, z: -136, rx: 5, rz: 4.2, rot: 15 } // back right
+    ],
+    water: []
+  },
+  {
+    // South along the ridge, bending right past a fairway bunker to a green in a dell.
+    name: 'Ridge Run',
+    par: 4,
+    tee: { x: -245, z: -180 },
+    via: { x: -280, z: -330 },
+    fairway: [{ x: -245, z: -180 }, { x: -280, z: -330 }, { x: -345, z: -420 }],
+    green: {
+      x: -345,
+      z: -420,
+      rx: 12.5,
+      rz: 11,
+      fringe: 0.22,
+      base: 0.35,
+      tilt: [0.011, 0.009],
+      bumps: [
+        { x: 4, z: -2, h: 0.13, r: 2.8 },
+        { x: -3, z: 3, h: -0.09, r: 2.8 }
+      ]
+    },
+    cup: { x: -347, z: -418 },
+    sand: [
+      { x: -300, z: -342, rx: 9, rz: 6, rot: 40 }, // on the outside of the bend
+      { x: -330, z: -406, rx: 5, rz: 4, rot: 0 }, // short right
+      { x: -361, z: -436, rx: 6, rz: 4, rot: -30 } // beyond it
+    ],
+    water: []
+  },
+  {
+    // Home: east, then bending left round a pond on the corner, back up to a green by the clubhouse.
+    // Short enough to drive the corner and pitch on, if you dare the pond.
+    name: 'Home Bend',
+    par: 4,
+    tee: { x: -350, z: -455 },
+    via: { x: -240, z: -560 }, // round the corner, past the pond
+    fairway: [{ x: -350, z: -455 }, { x: -240, z: -560 }, { x: -205, z: -450 }],
+    green: {
+      x: -205,
+      z: -450,
+      rx: 12.5,
+      rz: 11.5,
+      fringe: 0.22,
+      base: 0.4,
+      tilt: [-0.01, 0.012],
+      bumps: [
+        { x: -3, z: -3, h: 0.14, r: 2.8 },
+        { x: 4, z: 3, h: -0.1, r: 3 }
+      ]
+    },
+    cup: { x: -207, z: -452 },
+    sand: [
+      { x: -226, z: -578, rx: 10, rz: 6, rot: 50 }, // on the outside of the corner
+      { x: -191, z: -466, rx: 5, rz: 4, rot: 0 }, // short right
+      { x: -221, z: -434, rx: 6, rz: 4, rot: 20 } // back left
+    ],
+    water: [{ x: -268, z: -515, rx: 15, rz: 10, rot: 45 }] // in the corner
   }
 ]
 
@@ -112,6 +281,12 @@ export default {
   color: '#1f9fd6',
   blurb: 'Clifftops, a bay of beach huts and a shady valley home to the clubhouse. The sea is never far away.',
   holes,
+  // Two ways round (0.19.0): the front 3 (the round it always was: its bests carry on under
+  // 'seaside') or all nine.
+  routes: [
+    { id: 'front', name: 'Front 3', holes: [0, 1, 2], key: 'seaside' },
+    { id: 'all', name: 'All 9', holes: [0, 1, 2, 3, 4, 5, 6, 7, 8] }
+  ],
   // The ground the holes are laid on (links.js).
   land: {
     // The shore, north to south: the land is to its west. It runs down from the range's own shore,
@@ -137,7 +312,7 @@ export default {
   },
   // What dresses it (scenery.js).
   dressing: {
-    valleys: [2], // a loose line of trees down each side of these holes' fairways
+    valleys: [2, 5], // a loose line of trees down each side of these holes' fairways
     farTrees: true, // scattered trees on the far hills to the west and south
     palms: true, // palms a little inland of the shore
     lighthouse: { x: 203, z: -236 },

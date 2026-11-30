@@ -42,6 +42,7 @@ function depthTexture() {
 /** The sea's mesh, and update(dt) for its waves and foam. */
 export function createSea() {
   const time = { value: 0 }
+  const open = { value: 0 } // 1: open sea all round (another place), no shore
   const mat = new THREE.MeshStandardMaterial({ color: SEA.mid, roughness: 0.14, metalness: 0.05, transparent: true, opacity: 0.9 })
   const { x0, z0, size } = SEA.map
   mat.onBeforeCompile = (shader) => {
@@ -52,6 +53,7 @@ export function createSea() {
       uShallow: { value: new THREE.Color(SEA.shallow) },
       uMid: { value: new THREE.Color(SEA.mid) },
       uDeep: { value: new THREE.Color(SEA.deep) },
+      uOpen: open,
       uFoam: { value: new THREE.Color(SEA.foam) }
     })
     shader.vertexShader = shader.vertexShader
@@ -69,6 +71,7 @@ uniform vec3 uShallow;
 uniform vec3 uMid;
 uniform vec3 uDeep;
 uniform vec3 uFoam;
+uniform float uOpen;
 float seaDepthAt(vec2 g) {
   vec2 uv = (g - uMap.xy) / uMap.z;
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 1.0;
@@ -79,7 +82,7 @@ float seaDepthAt(vec2 g) {
         '#include <color_fragment>',
         `#include <color_fragment>
 vec2 g = vec2(vSeaWorld.x, -vSeaWorld.z); // game x, z
-float d = seaDepthAt(g);
+float d = max(seaDepthAt(g), uOpen); // open sea (another place): deep everywhere, no shore
 vec3 water = mix(uShallow, uMid, smoothstep(0.02, 0.45, d));
 water = mix(water, uDeep, smoothstep(0.55, 1.0, d));
 // Foam: a band that laps up and down the waterline, and a line of surf rolling in behind it.
@@ -113,6 +116,10 @@ diffuseColor.a *= mix(0.55, 1.0, max(smoothstep(0.0, 0.5, d), foam));`
   mesh.position.set(0, SEA_LEVEL, -600)
   return {
     mesh,
+    /** Open sea all round (another place's world): the resort's shore and shallows are gone. */
+    setOpen(on) {
+      open.value = on ? 1 : 0
+    },
     update(dt) {
       time.value += dt
     }

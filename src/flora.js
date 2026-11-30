@@ -359,11 +359,20 @@ export function lodInstances(scene, { items, hi, lo, mat, tints, near = 70, ligh
   const colors = items.map((_, i) => new THREE.Color(tints[i % tints.length]))
   let light = false
   const last = new THREE.Vector3(Infinity, 0, 0)
+  const lastDir = new THREE.Vector3(0, 0, 0) // where the camera looks, along the ground (none: draw all round)
+  // An instanced mesh is drawn whole if any of it is on screen, so copies well behind the camera
+  // are left out (they'd cost triangles for nothing): more than BEHIND metres back.
+  const BEHIND = 45
+  // In light mode, copies far out in the haze (beyond FAR m) are left out too: the fog has all
+  // but hidden them, and a slow machine can't spare the triangles.
+  const FAR = 600
   function assign(cx, cz) {
     const n = [0, 0]
     const limit = light ? Math.ceil(items.length * lightShare) : items.length
     for (let i = 0; i < limit; i++) {
       const it = items[i]
+      if ((it.x - cx) * lastDir.x + (it.z - cz) * lastDir.z < -BEHIND) continue
+      if (light && cx !== Infinity && (it.x - cx) ** 2 + (it.z - cz) ** 2 > FAR * FAR) continue
       const k = light || (it.x - cx) ** 2 + (it.z - cz) ** 2 > near * near ? 1 : 0
       meshes[k].setMatrixAt(n[k], matrices[i])
       meshes[k].setColorAt(n[k], colors[i])
@@ -378,10 +387,15 @@ export function lodInstances(scene, { items, hi, lo, mat, tints, near = 70, ligh
   }
   return {
     meshes,
-    /** Re-sort the copies when the camera has moved more than a few metres. */
-    update(camera) {
-      if (camera && (camera.x - last.x) ** 2 + (camera.z - last.z) ** 2 < 16) return
+    /**
+     * Re-sort the copies when the camera has moved more than a few metres or turned more than a
+     * few degrees (dir: where it looks, three.js space; leave it out to draw them all round).
+     */
+    update(camera, dir = null) {
+      const flat = dir ? new THREE.Vector3(dir.x, 0, dir.z).normalize() : new THREE.Vector3()
+      if (camera && (camera.x - last.x) ** 2 + (camera.z - last.z) ** 2 < 16 && flat.dot(lastDir) > 0.99 && (dir !== null) === lastDir.lengthSq() > 0) return
       if (camera) last.copy(camera)
+      lastDir.copy(flat)
       assign(last.x, last.z)
     },
     setLight(on) {
@@ -389,4 +403,48 @@ export function lodInstances(scene, { items, hi, lo, mat, tints, near = 70, ligh
       assign(last.x, last.z)
     }
   }
+}
+
+/**
+ * A snowy pine (0.19.0, the snow course): a short trunk and four stacked rounded tiers, darker
+ * underneath, each wearing a cap of snow; about 8.5 m tall, like the broadleaf tree. `detail: 'low'`
+ * is fewer sides, for far away. Non-indexed with vertex colours, like treeGeometry.
+ */
+export function pineGeometry({ seed = 1, detail = 'high' } = {}) {
+  const sides = detail === 'low' ? 7 : 12
+  const rand = rng(seed * 53 + 7)
+  const parts = []
+  const colored = (geo, top, bottom) => {
+    const g = geo.toNonIndexed()
+    const pos = g.attributes.position
+    const col = new Float32Array(pos.count * 3)
+    const a = new THREE.Color(top)
+    const b = new THREE.Color(bottom)
+    let y0 = Infinity
+    let y1 = -Infinity
+    for (let i = 0; i < pos.count; i++) ((y0 = Math.min(y0, pos.getY(i))), (y1 = Math.max(y1, pos.getY(i))))
+    const c = new THREE.Color()
+    for (let i = 0; i < pos.count; i++) {
+      c.copy(b).lerp(a, (pos.getY(i) - y0) / Math.max(1e-6, y1 - y0))
+      col.set([c.r, c.g, c.b], i * 3)
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    g.deleteAttribute('uv')
+    return g
+  }
+  parts.push(colored(new THREE.CylinderGeometry(0.24, 0.36, 1.8, sides).translate(0, 0.9, 0), '#7a5232', '#5a3a22'))
+  const tiers = [
+    [1.3, 2.9, 2.7],
+    [3.0, 2.3, 2.4],
+    [4.6, 1.7, 2.1],
+    [6.0, 1.05, 2.4]
+  ]
+  for (const [y, r, h] of tiers) {
+    const rr = r * (0.92 + rand() * 0.16)
+    // A tier: a cone with a rounded, tucked-in rim.
+    parts.push(colored(new THREE.LatheGeometry([[0, 0], [rr * 0.85, 0.05], [rr, 0.22], [rr * 0.55, h * 0.55], [0, h]].map(([a, b]) => new THREE.Vector2(a, b)), sides).translate(0, y, 0), '#3f8f5a', '#1f5a3a'))
+    // Its snow: a cap over the top part, a little proud of the needles.
+    parts.push(colored(new THREE.LatheGeometry([[rr * 0.62, h * 0.38], [rr * 0.5, h * 0.52], [rr * 0.28, h * 0.78], [0, h + 0.04]].map(([a, b]) => new THREE.Vector2(a * 1.04, b)), sides).translate(0, y + 0.02, 0), '#ffffff', '#dfe8ff'))
+  }
+  return mergeGeometries(parts)
 }

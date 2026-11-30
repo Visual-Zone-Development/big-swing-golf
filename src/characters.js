@@ -14,6 +14,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { BLINKS, drawFace, FACES, INK } from './beans/faces.js'
 import { reactionPose } from './reactions.js'
 import { makeClubSet } from './clubs.js'
+import { BUILT_OUTFITS } from './outfits3d.js'
 
 // ---- the bean's shape ------------------------------------------------------------------------
 
@@ -289,6 +290,24 @@ function wardrobe(color, lean) {
     const tube = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0.15, y - 0.02, -r * 0.75), new THREE.Vector3(r + 0.04, y + 0.02, -0.08), new THREE.Vector3(r + 0.06, y + 0.3, 0), new THREE.Vector3(r + 0.03, y + 0.46, 0.04)]), 20, 0.022, 8), new THREE.MeshStandardMaterial({ color: '#ff8a3d', roughness: 0.45 }))
     pieces.acc.snorkel = group(frame, lens, strap, tube)
   }
+  // The pieces built in code (outfits3d.js): fitted to this bean's head, as wide as it is there
+  // (relative to the sculpted bean's fit) with their bottom at the same height.
+  for (const [id, p] of Object.entries(BUILT_OUTFITS)) {
+    const piece = p.build()
+    piece.rotation.x = p.tilt
+    piece.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(piece)
+    const size = box.getSize(new THREE.Vector3())
+    const want = (p.width / 0.72) * (radiusAt(p.bottom + 0.05) + 0.02) * 2
+    const k = want / Math.max(size.x, 1e-6)
+    piece.scale.setScalar(k)
+    piece.updateMatrixWorld(true)
+    box.setFromObject(piece)
+    const c = box.getCenter(new THREE.Vector3())
+    piece.position.set(-c.x, p.bottom - box.min.y, p.z - c.z)
+    piece.traverse((o) => o.isMesh && (o.castShadow = true))
+    pieces[p.slot][id] = group(piece)
+  }
   return pieces
 }
 
@@ -416,9 +435,10 @@ export function makeBean(def) {
       for (const [k, g] of Object.entries(pieces[slot])) g.visible = k === id
     }
     const top = pieces.top[look.top]
+    // Sleeves only with a shirt (a scarf is a top with none).
     for (const sl of sleeves) {
-      sl.visible = Boolean(top)
-      if (top) sl.material = top.userData.sleeve
+      sl.visible = Boolean(top?.userData.sleeve)
+      if (sl.visible) sl.material = top.userData.sleeve
     }
   }
   dress(def.outfit)

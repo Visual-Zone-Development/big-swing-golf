@@ -173,3 +173,47 @@ test('sand slows the ball hard; water ends the putt (a penalty)', () => {
   assert.equal(wet.water, true)
   assert.equal(wet.holed, false)
 })
+
+// ---- the Boardwalk: the first mini golf course ----------------------------------------------------
+import { BOARDWALK } from '../src/minigolf-holes.js'
+import { pathField, robotPlay } from './mini-robot.mjs'
+
+const boardwalk = BOARDWALK.map((d) => placeHole(d))
+
+test('the Boardwalk is nine named holes, par 2 to 4, all plain data', () => {
+  assert.equal(BOARDWALK.length, 9)
+  for (const def of BOARDWALK) {
+    assert.ok(def.name && def.par >= 2 && def.par <= 4, def.name)
+    assert.deepEqual(JSON.parse(JSON.stringify(def)), def, def.name)
+  }
+  assert.equal(BOARDWALK.reduce((a, h) => a + h.par, 0), 26)
+})
+
+test('every Boardwalk hole can be holed in one: its ace drops, at a pace a full bar can give', () => {
+  for (const [i, H] of boardwalk.entries()) {
+    const { aim, speed, clock } = BOARDWALK[i].ace
+    const r = miniRoll(H, H.tee, aim, speed, clock)
+    assert.equal(r.holed, true, `${H.name}: the ace at ${aim}°, ${speed} m/s, ${clock} s`)
+    assert.ok(speed <= Math.sqrt(2 * TUNING.mini.roll * H.range), `${H.name}: within the full bar`)
+  }
+})
+
+test('no Boardwalk hole traps a ball: from the tee and from wherever random putts stop, the test player always holes out within the stroke limit', () => {
+  let seed = 11
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (const H of boardwalk) {
+    const field = pathField(H)
+    assert.ok(field(H.tee) < Infinity, `${H.name}: the cup can be reached from the tee`)
+    const starts = [H.tee]
+    while (starts.length < 3) {
+      const r = miniRoll(H, H.tee, (rand() - 0.5) * 140, 0.8 + rand() * 3.2, rand() * 6)
+      if (!r.water && !r.out && !r.holed) starts.push({ x: r.rest.x, z: r.rest.z })
+    }
+    for (const s of starts) {
+      assert.ok(field(s) < Infinity, `${H.name}: a ball at ${(s.x - H.origin.x).toFixed(2)}, ${(s.z - H.origin.z).toFixed(2)} can still get to the cup`)
+      const play = robotPlay(H, s, 0, { field, step: 10 })
+      assert.equal(play.holed, true, `${H.name}: holed out from ${(s.x - H.origin.x).toFixed(2)}, ${(s.z - H.origin.z).toFixed(2)}`)
+      assert.ok(play.strokes <= TUNING.mini.strokes)
+    }
+  }
+})

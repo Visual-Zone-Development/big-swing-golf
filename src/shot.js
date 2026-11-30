@@ -83,11 +83,11 @@ function ballSpeed(club, power) {
  * aim is the player's aim (deg from downrange, + right); face and path are relative to it.
  * o.from: where it's struck (the tee by default); o.cup: a hole it can roll into.
  */
-export function strike({ power, face, path }, club, aim = 0, hand = 'R', B = TUNING.ball, { from = null, cup = null } = {}) {
+export function strike({ power, face, path }, club, aim = 0, hand = 'R', B = TUNING.ball, { from = null, cup = null, clock = 0, vents = [] } = {}) {
   const start = B.startShare * face + (1 - B.startShare) * path
   const curve = face - path
   const ball = { speed: ballSpeed(club, power), launch: launchAt(club, Math.round(power * 100) / 100), dir: aim + start, tilt: clamp(curve * B.curvePerDeg, -B.maxTilt, B.maxTilt) }
-  const flight = simulate(ball, club, B, { from, cup })
+  const flight = simulate(ball, club, B, { from, cup, clock, vents })
   const aimRad = (aim * Math.PI) / 180
   const ox = from?.x ?? 0
   const oz = from?.z ?? 0

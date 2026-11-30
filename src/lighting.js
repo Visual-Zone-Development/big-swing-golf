@@ -117,6 +117,7 @@ export function createLighting(renderer, scene, { low = false, sky = './env/sky.
   const rim = new THREE.DirectionalLight(LIGHT.rim.color, LIGHT.rim.intensity)
   scene.add(rim, rim.target)
   const sunDir = new THREE.Vector3(...LIGHT.sun.from).normalize()
+  let lit = null // a world's own light (setWorld), over LIGHT
   const fwd = new THREE.Vector3()
   const snap = S.size * 2 / S.map // move the shadow in whole texels, so it doesn't shimmer
 
@@ -164,20 +165,42 @@ export function createLighting(renderer, scene, { low = false, sky = './env/sky.
     low = on
     sun.castShadow = !on
     renderer.shadowMap.enabled = !on
-    fill.intensity = on ? LIGHT.fill.low : LIGHT.fill.intensity
+    const F = { ...LIGHT.fill, ...(lit?.fill ?? {}) }
+    fill.intensity = on ? F.low : F.intensity
     if (on) scene.environment = null
     else {
       const e = skyLight()
       scene.environment = e.texture
-      scene.environmentIntensity = e.intensity
+      scene.environmentIntensity = e.intensity * (lit?.sky ?? 1)
     }
   }
   setLow(low)
+
+  /**
+   * Another place's light (a course world's `light`; null for the resort's): the sun's colour,
+   * strength and direction, the fill, the rim, the exposure and how much the sky image lights.
+   */
+  function setWorld(light) {
+    lit = light ?? null
+    const S = { ...LIGHT.sun, ...(lit?.sun ?? {}) }
+    const F = { ...LIGHT.fill, ...(lit?.fill ?? {}) }
+    const R = { ...LIGHT.rim, ...(lit?.rim ?? {}) }
+    sun.color.set(S.color)
+    sun.intensity = S.intensity
+    sunDir.set(...S.from).normalize()
+    fill.color.set(F.sky)
+    fill.groundColor.set(F.ground)
+    rim.color.set(R.color)
+    rim.intensity = R.intensity
+    renderer.toneMappingExposure = lit?.exposure ?? LIGHT.exposure
+    setLow(low)
+  }
 
   return {
     sun,
     rim,
     fill,
+    setWorld,
     get low() {
       return low
     },

@@ -18,9 +18,14 @@ export { fairwayHalf }
  * The ground is terrain.js's: balls land on the hills, roll back down their slopes, and stop dead in the sea.
  * o.from: where it's struck ({x, z}; the tee by default, where it sits on a tee); o.cup: a hole
  *   ({x, z}) a rolling ball can drop into, if it's slow enough (a chip-in).
+ * o.vents: steam vents ({ x, z } and TUNING.vents' timing) that puff on the course's clock, from
+ *   o.clock (s) when the ball is struck: a ball rolling past one while it puffs is knocked away.
+ * A lie that's a penalty (water's, a course's lava) stops the ball where it comes down or rolls on
+ * to it: it sinks.
  * @returns {{ points: {t,x,y,z}[], carry: {x,y,z,t}, rest: {x,y,z,t}, apex: number, rough: boolean, water: boolean, holed: boolean }}
  */
-export function simulate(shot, club, B = TUNING.ball, { from = null, cup = null } = {}) {
+export function simulate(shot, club, B = TUNING.ball, { from = null, cup = null, clock = 0, vents = [] } = {}) {
+  const V = TUNING.vents
   const la = (shot.launch * Math.PI) / 180
   const di = (shot.dir * Math.PI) / 180
   const ti = ((shot.tilt ?? 0) * Math.PI) / 180
@@ -77,6 +82,13 @@ export function simulate(shot, club, B = TUNING.ball, { from = null, cup = null 
         rule = lieRule(lieAt(x, z), B, club)
         rough = rule.rough
         carry ??= { x, y, z, t: t + STEP }
+        if (rule.sink) {
+          // Into the lava (or any penalty lie on the ground): it sinks where it comes down.
+          water = true
+          t += STEP
+          points.push({ t, x, y, z })
+          break
+        }
         // Sand swallows it (no bounce, and almost all its pace gone); a course's ice lets it skid on.
         vy = -vy * rule.bounce
         vx *= rule.land
@@ -90,7 +102,29 @@ export function simulate(shot, club, B = TUNING.ball, { from = null, cup = null 
       const g = groundHeight(x, z)
       rule = lieRule(lieAt(x, z), B, club)
       rough = rule.rough
-      // On a slope, gravity pulls it downhill.
+      if (rule.sink) {
+        // Rolled into it: it sinks.
+        water = true
+        t += STEP
+        points.push({ t, x, y: g, z })
+        break
+      }
+      // A steam vent puffing as it rolls past: knocked away from it, and popped up off the ground.
+      for (const v of vents) {
+        const dx = x - v.x
+        const dz = z - v.z
+        const d = Math.hypot(dx, dz)
+        if (d > V.reach || d < 1e-6 || ventPuffing(v, clock + t) === 0) continue
+        vx += (dx / d) * V.push * STEP
+        vz += (dz / d) * V.push * STEP
+        if (!v.popped) {
+          // (Once per vent per shot: this shot's own copy of the vents remembers it.)
+          vents = vents.map((o) => (o === v ? { ...o, popped: true } : o))
+          rolling = false
+          vy = V.pop
+          y = g + 0.02
+        }
+      }      // On a slope, gravity pulls it downhill.
       const gx = (groundHeight(x + 0.5, z) - groundHeight(x - 0.5, z)) / 1
       const gz = (groundHeight(x, z + 0.5) - groundHeight(x, z - 0.5)) / 1
       vx -= B.gravity * gx * 0.6 * STEP
@@ -156,3 +190,9 @@ export function speedFor(club, yards, launch = club.launch) {
 
 /** Where a point lands, in yards: { out (downrange), side (+ right) }. */
 export const toYards = (p) => ({ out: p.z / YD, side: p.x / YD })
+
+/** How hard a vent is puffing at a moment of the course's clock: 0 (quiet) to 1. */
+export function ventPuffing(v, time, V = TUNING.vents) {
+  const phase = (((time / V.period + (v.phase ?? 0)) % 1) + 1) % 1
+  return phase < V.puff / V.period ? Math.sin((phase / (V.puff / V.period)) * Math.PI) : 0
+}

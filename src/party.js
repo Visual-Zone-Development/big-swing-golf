@@ -1,4 +1,4 @@
-// pushplay runtime v24 — shared runtime file, replaced by update-runtime; don't edit
+// pushplay runtime v41 — shared runtime file, replaced by update-runtime; don't edit
 // Party games: the game runs on the TV (a handheld or PC plugged into it), and players join from
 // their phones or any browser: scan the QR code or type the room code on the join page. Local
 // controllers can join too, so a party game works with phones, pads, or both.
@@ -12,7 +12,7 @@
 //   players:   party.players → [{ id, name, color, kind: 'phone' | 'local', connected }]
 //   layout:    party.controls({ layout: 'twin', labels: { rt: 'Fire' } })   every phone
 //              party.controls({ layout: 'choices', choices: [...] }, id)    one phone
-//              classic | twin | dpad | tap | swipe | slider | trackpad | choices | motion (pad = classic, A and B)
+//              classic | twin | dpad | tap | swipe | slider | trackpad | choices | motion | camera (pad = classic, A and B)
 //   controls:  party.pad(id) → { x, y, aimX, aimY, value, pointer, held(b), pressed(b), released(b) }
 //              the same for a phone and a controller plugged into the TV: read players through it
 //              party.inputs[id] → { x, y, a, b, … } (what a custom controller.html sent, as sent)
@@ -23,6 +23,8 @@
 //     anything else stays on the TV
 //   messages:  party.send(id, data) / party.send(null, data)    party.on('msg', ({ from, data }) => …)
 //   events:    party.on('join' | 'leave' | 'away' | 'back' | 'open' | 'end' | 'msg', fn)
+//   cameras:   party.on('cam', ({ from, data }) => …)   what a phone's join page sends from its
+//              camera (body points, never pictures); party-camera.js reads it: createPartyCamera(party)
 //
 // public and views are sent as changes only, a few times a second: write them freely. A phone
 // that drops (locked screen, Wi-Fi change) keeps its seat for two minutes and gets everything
@@ -58,7 +60,7 @@ const PAD_BUTTONS = ['a', 'b', 'lb', 'rb', 'lt', 'rt', 'select', 'start', 'up', 
 const WIRE_KEYS = new Set(['n', 'x', 'y', 'ax', 'ay', 'h', 'c', 'p', 'v'])
 /** A direct link not open by then isn't coming (the relay carries input meanwhile anyway). */
 const DIRECT_WAIT_MS = 8000
-const LAYOUT_NAMES = ['classic', 'pad', 'twin', 'dpad', 'tap', 'swipe', 'slider', 'trackpad', 'choices', 'motion']
+const LAYOUT_NAMES = ['classic', 'pad', 'twin', 'dpad', 'tap', 'swipe', 'slider', 'trackpad', 'choices', 'motion', 'camera', 'gamepad']
 
 const CLOSE_REASONS = {
   4003: "This build can't go online. Rebuild it to get a fresh online pass.",
@@ -161,7 +163,7 @@ export function createParty({ input = null, minPlayers = 2, maxPlayers = 8, loca
      * A player's controls as a gamepad, whether they hold a phone or a controller plugged into the
      * TV: x, y (left stick or d-pad), aimX, aimY (right stick), value (slider, 0..1, or null),
      * pointer ({ x, y, dx, dy, down } from the trackpad, x and y 0..1 across the screen, or null),
-     * held(b), pressed(b), released(b). Buttons: a b x y lb rb lt rt up down left right menu.
+     * held(b), pressed(b), released(b). Buttons: a b x y lb rb lt rt select up down left right menu.
      */
     pad(id) {
       const p = party.player(id)
@@ -195,6 +197,11 @@ export function createParty({ input = null, minPlayers = 2, maxPlayers = 8, loca
       announce(null)
       for (const id of Object.keys(links)) closeLink(id)
       party.players = party.players.filter((p) => p.kind === 'local')
+    },
+
+    /** To a phone's join page itself, not its controller: the camera's clock check ({ ping }, party-camera.js). */
+    toCamera(to, data) {
+      send({ t: 'send', to, d: { ...data, k: 'cam' } })
     },
 
     /** A one-off message to one phone, or every phone (to = null). */
@@ -516,6 +523,7 @@ export function createParty({ input = null, minPlayers = 2, maxPlayers = 8, loca
       for (const [b, v] of Object.entries(shown)) if (v === true && !before[b]) (incoming[from] ??= new Set()).add(b)
       party.inputs[from] = shown
     } else if (d.k === 'm') emit('msg', { from, data: d.d })
+    else if (d.k === 'cam') emit('cam', { from, data: d })
     else if (d.k === 'rtc') fromPhoneRtc(from, d)
     else if (d.k === 'hi') {
       p.connected = true
@@ -531,7 +539,7 @@ export function createParty({ input = null, minPlayers = 2, maxPlayers = 8, loca
     }
   }
 
-  // ---- the direct link (WebRTC) to each phone, for input only ----------------------------------
+  // ---- the direct link (WebRTC) to each phone, for input and camera readings ----------------------------------
 
   function setLink(id, way) {
     const p = party.player(id)
@@ -556,7 +564,8 @@ export function createParty({ input = null, minPlayers = 2, maxPlayers = 8, loca
         if (links[id] !== link || typeof e.data !== 'string' || e.data.length > 4096) return
         try {
           const d = JSON.parse(e.data)
-          if (d?.k === 'i') fromPhone(id, d)
+          // Input, and camera readings (the join page sends those on the direct link alone when it's open).
+          if (d?.k === 'i' || d?.k === 'cam') fromPhone(id, d)
         } catch {}
       }
       pc.onicecandidate = (e) => e.candidate && links[id] === link && send({ t: 'send', to: id, d: { k: 'rtc', c: e.candidate.toJSON() } })

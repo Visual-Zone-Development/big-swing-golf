@@ -711,7 +711,7 @@ test('outside the launcher the title has no Quit tile: a browser tab can’t clo
 
 test('Graphics: Low is light mode, and High asks for full quality even on a machine with no GPU', async () => {
   const t = await tv()
-  assert.equal(await t.state(() => window.__game.settings.data.graphics), 'low') // no GPU here: Low by default
+  assert.equal(await t.state(() => window.__game.settings.data.quality), 'low') // no GPU here: Low by default
   assert.equal(await t.state(() => window.__game.view.light), true)
   await t.page.evaluate(() => window.__game.view.setGraphics('high'))
   assert.equal(await t.state(() => window.__game.view.light), false)
@@ -733,19 +733,61 @@ const realGpu = () => {
   }
 }
 
-test('on a machine with a GPU, Graphics starts on High, and a save that said Auto moves to High', async () => {
-  for (const saved of [null, 'auto']) {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
-    await page.addInitScript(realGpu)
-    if (saved) await page.addInitScript((g) => localStorage.setItem('big-swing-golf-settings-v1', JSON.stringify({ graphics: g })), saved)
-    await page.goto(base)
-    await page.waitForFunction(() => window.__game?.state?.screen === 'title')
-    await page.evaluate(() => (window.__game.view.renderer.render = () => {}))
-    assert.equal(await page.evaluate(() => window.__game.settings.data.graphics), 'high', `saved: ${saved}`)
+/** A page on a machine with a GPU: `stored` is what the settings key holds, `slow` the launcher's or the app's hint. */
+async function gpuPage({ stored = null, slow = false } = {}) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  await page.addInitScript(realGpu)
+  if (slow) await page.addInitScript(() => (window.pushplay = { device: { kind: 'tv', performance: 'low' } }))
+  if (stored) await page.addInitScript((s) => localStorage.getItem('big-swing-golf-test-seeded') || (localStorage.setItem('big-swing-golf-settings-v1', s), localStorage.setItem('big-swing-golf-test-seeded', '1')), JSON.stringify(stored))
+  await page.goto(base)
+  await page.waitForFunction(() => window.__game?.state?.screen === 'title')
+  await page.evaluate(() => (window.__game.view.renderer.render = () => {}))
+  return page
+}
+
+test('on a machine with a GPU, Graphics starts on High, and an old save that said Auto or High (the old default) moves to High', async () => {
+  for (const graphics of [null, 'auto', 'high']) {
+    const page = await gpuPage({ stored: graphics ? { graphics } : null })
+    assert.equal(await page.evaluate(() => window.__game.settings.data.quality), 'high', `saved: ${graphics}`)
     assert.equal(await page.evaluate(() => window.__game.view.light), false)
-    assert.deepEqual(await page.evaluate(() => window.__game.settingsMenu.items.find((i) => i.id === 'graphics').options.map((o) => o.value)), ['high', 'low'])
+    assert.deepEqual(await page.evaluate(() => window.__game.settingsMenu.items.filter((i) => i.label === 'Graphics').map((i) => i.id)), ['quality'])
+    assert.deepEqual(await page.evaluate(() => window.__game.settingsMenu.items.find((i) => i.id === 'quality').options.map((o) => o.value)), ['high', 'low'])
+    assert.equal(await page.evaluate(() => 'graphics' in JSON.parse(localStorage.getItem('big-swing-golf-settings-v1') ?? '{}')), false)
     await page.close()
   }
+})
+
+test('on a TV (the device hint says slow) Graphics starts on Low even with a GPU, an old untouched High included', async () => {
+  for (const graphics of [null, 'high']) {
+    const page = await gpuPage({ slow: true, stored: graphics ? { graphics } : null })
+    assert.equal(await page.evaluate(() => window.__game.settings.data.quality), 'low', `saved: ${graphics}`)
+    assert.equal(await page.evaluate(() => window.__game.view.light), true)
+    assert.equal(await page.evaluate(() => window.__game.view.lighting.low), true)
+    await page.close()
+  }
+})
+
+test('the player\u2019s own Graphics pick wins over the device: an old Low on a PC, and High chosen on a TV', async () => {
+  const pc = await gpuPage({ stored: { graphics: 'low' } })
+  assert.equal(await pc.evaluate(() => window.__game.settings.data.quality), 'low')
+  assert.equal(await pc.evaluate(() => window.__game.view.light), true)
+  await pc.reload()
+  await pc.waitForFunction(() => window.__game?.state?.screen === 'title')
+  assert.equal(await pc.evaluate(() => window.__game.settings.data.quality), 'low', 'still Low after the old key is gone')
+  await pc.close()
+
+  const tv = await gpuPage({ slow: true })
+  await tv.evaluate(() => {
+    const g = window.__game
+    g.settings.data.quality = 'high' // what the Graphics row does, then leaving Settings saves
+    g.view.setGraphics('high')
+    g.settings.save()
+  })
+  await tv.reload()
+  await tv.waitForFunction(() => window.__game?.state?.screen === 'title')
+  assert.equal(await tv.evaluate(() => window.__game.settings.data.quality), 'high')
+  assert.equal(await tv.evaluate(() => window.__game.view.light), false)
+  await tv.close()
 })
 
 test('High draws at the screen\u2019s own sharpness (a 2× screen gets twice the pixels, a 4K TV is capped), Low at half', async () => {

@@ -77,12 +77,23 @@ for (const [family, file, weight] of [
   f.load().then((loaded) => document.fonts.add(loaded)).catch(() => {})
 }
 
-// Graphics: High on a real GPU, Low with none (a software renderer). Saves from before 0.14 may
-// say 'auto', which is that same default now.
+// Graphics is the runtime's quality (settings.data.quality), in two steps: High (the game as
+// designed) and Low (light mode). It starts on Low where the launcher or the app calls the device
+// slow (every TV) and with no GPU (a software renderer), otherwise on High. Once the player picks
+// one it is saved and wins; until then it follows the device on every start.
 const GRAPHICS_DEFAULT = view.software ? 'low' : 'high'
-const settings = createSettings(ID, { graphics: GRAPHICS_DEFAULT, mode: 'practice', hand: 'R', flipFace: false, hints: 'auto' })
-if (settings.data.graphics !== 'high' && settings.data.graphics !== 'low') settings.data.graphics = GRAPHICS_DEFAULT
-view.setGraphics(settings.data.graphics)
+const settings = createSettings(ID, { quality: GRAPHICS_DEFAULT, mode: 'practice', hand: 'R', flipFace: false, hints: 'auto' })
+// Saves from before 0.20.1 kept it as `graphics`, written even when nobody had touched it. One that
+// differs from this machine's default was the player's pick, so it carries over; one that matches
+// was only the default, so the device decides (Low on a TV).
+const oldGraphics = settings.data.graphics
+if (oldGraphics !== undefined) {
+  delete settings.data.graphics
+  if ((oldGraphics === 'high' || oldGraphics === 'low') && oldGraphics !== GRAPHICS_DEFAULT) settings.data.quality = oldGraphics
+  settings.save()
+}
+if (settings.data.quality !== 'low') settings.data.quality = 'high' // no Medium here: it draws as High
+view.setGraphics(settings.data.quality)
 const ts = () => settings.data.textScale ?? 1
 const head = (px) => `${Math.round(px * ts())}px 'Lilita One', 'Arial Rounded MT Bold', system-ui, sans-serif`
 const body = (px, w = 700) => `${w} ${Math.round(px * ts())}px Rubik, system-ui, sans-serif`
@@ -349,7 +360,8 @@ const settingsScreen = createSettingsScreen({
   audio,
   width: 600, // the clubhouse look: a column of tiles, with the card beside it (drawSettings)
   extra: [
-    { id: 'graphics', label: 'Graphics', type: 'choice', value: settings.data.graphics, options: [{ value: 'high', label: 'High' }, { value: 'low', label: 'Low' }], onChange: (v) => view.setGraphics(v) },
+    // The runtime's Graphics row (settings.data.quality), with this game's two steps.
+    { id: 'quality', label: 'Graphics', type: 'choice', value: settings.data.quality, options: [{ value: 'high', label: 'High' }, { value: 'low', label: 'Low' }], onChange: (v) => view.setGraphics(v) },
     { id: 'flipFace', label: 'Flip hook and slice', type: 'toggle', value: settings.data.flipFace },
     { id: 'hints', label: 'Button hints', type: 'choice', value: settings.data.hints ?? 'auto', options: [{ value: 'auto', label: 'Auto' }, { value: 'always', label: 'Always' }, { value: 'off', label: 'Off' }] }
   ]
@@ -2166,7 +2178,7 @@ const SETTING_TEXT = {
   sfx: 'Swishes, cracks, splashes and cheers.',
   reducedShake: 'Keeps the camera steadier on the big moments.',
   textScale: 'Bigger words on the TV, for the back of the room.',
-  graphics: 'High is the full look at your screen\'s own sharpness, with soft shadows and swaying grass. Low runs smoother on slow machines.',
+  quality: 'High is the full look at your screen\'s own sharpness, with soft shadows and swaying grass. Low runs smoother on slow machines and TVs.',
   flipFace: 'If your slices curve the wrong way on your phone, turn this on.',
   hints: 'How to swing, on screen. Auto shows it for your first shots and again if you stand at the ball a while; Always every shot; Off never.',
   back: ''
@@ -2359,7 +2371,7 @@ function settingIcon(id, x, y, on) {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText('Aa', 0, 1)
-  } else if (id === 'graphics') {
+  } else if (id === 'quality') {
     // A TV with a sparkle.
     ctx.roundRect(-11, -9, 22, 15, 3)
     ctx.moveTo(-5, 11)

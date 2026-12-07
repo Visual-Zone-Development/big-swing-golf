@@ -1,4 +1,4 @@
-// pushplay runtime v21 — shared runtime file, replaced by update-runtime; don't edit
+// pushplay runtime v35 — shared runtime file, replaced by update-runtime; don't edit
 // The phone side of a party game. party.js (on the TV) puts this script at the top of the
 // game's controller.html and sends the page to each phone, where it runs with no network: it
 // talks only to the TV, through the join page. It defines a global `controller`:
@@ -12,6 +12,13 @@
 //   controller.input({ x, y, a, b })   held controls; sent when they change (party.inputs[id])
 //   controller.send(data)              a one-off message to the TV (party.on('msg'))
 //   controller.vibrate(ms)
+//   controller.camera.on() / .off() / .flip() / .preview(false)   the phone's camera, for a game
+//                          that plays with phones as cameras (party-camera.js on the TV). The join
+//                          page asks the player, tracks the body on the phone and sends only body
+//                          points to the TV; this page never sees the picture. It hears how it's going:
+//   controller.camera.state  'off' | 'ask' | 'declined' | 'starting' | 'loading' | 'on' | 'denied' |
+//                          'busy' | 'none' | 'insecure' | 'error';  .seen, .rate, .box, .parts, .facing
+//   controller.on('camera', fn)        when that changes (twice a second while it's on)
 //
 // While the TV's lobby is open (public.lobby), a built-in screen shows who's in and gives the
 // first player a Start button. Set controller.lobbyScreen = false to draw your own.
@@ -52,6 +59,27 @@
     },
     vibrate(ms = 30) {
       parent.postMessage({ type: 'vibrate', ms }, '*')
+    },
+    camera: {
+      state: 'off',
+      seen: false,
+      rate: 0,
+      box: null,
+      parts: {},
+      facing: 'user',
+      /** Turn the phone's camera on; `game` names the game on the card that asks the player. */
+      on(game) {
+        parent.postMessage({ type: 'camera', on: true, ...(game ? { game: String(game) } : {}) }, '*')
+      },
+      off() {
+        parent.postMessage({ type: 'camera', on: false }, '*')
+      },
+      flip() {
+        parent.postMessage({ type: 'camera', flip: true }, '*')
+      },
+      preview(show = true) {
+        parent.postMessage({ type: 'camera', preview: Boolean(show) }, '*')
+      }
     }
   }
 
@@ -73,6 +101,18 @@
     if (e.data.type === 'me') {
       controller.me = { ...e.data.me, color: controller.players.find((p) => p.id === e.data.me.id)?.color ?? e.data.me.color }
       return changed()
+    }
+    if (e.data.type === 'camera') {
+      const c = e.data
+      Object.assign(controller.camera, {
+        state: typeof c.state === 'string' ? c.state : controller.camera.state,
+        seen: Boolean(c.seen),
+        rate: Number(c.rate) || 0,
+        box: Array.isArray(c.box) ? c.box : null,
+        parts: c.parts && typeof c.parts === 'object' ? c.parts : {},
+        facing: c.facing === 'environment' ? 'environment' : 'user'
+      })
+      return emit('camera', controller.camera)
     }
     if (e.data.type !== 'msg') return
     const d = e.data.d

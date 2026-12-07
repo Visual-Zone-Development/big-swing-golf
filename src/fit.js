@@ -1,4 +1,4 @@
-// pushplay runtime v11 — replaced by `update-runtime`; don't edit, extend from game.js.
+// pushplay runtime v26 — replaced by `update-runtime`; don't edit, extend from game.js.
 //
 // Fits a fixed-size drawing space (1280×800 by default: the Steam Deck) into any window and
 // keeps it centred with letterbox bars, at up to 2× device pixels so text stays sharp on dense
@@ -30,8 +30,16 @@
 // `fitCanvas(renderer.domElement, { maxDpr: 1 })`. A canvas that already has a WebGL context
 // keeps its drawing buffer (three.js owns it); fitCanvas only sets its CSS size, position and
 // the letterbox, and reports scale/dpr in fit.onResize(cb) if you want to resize the renderer.
+//
+// A slow device: inside the launcher or the app, window.pushplay.device.performance is 'low' on
+// every TV (a streaming stick has a phone's GPU) and on a device where this game was measured
+// slow. fitCanvas then renders at most one device pixel per CSS pixel, whatever maxDpr says: a
+// 1080p TV, which shows the game at 960×540 CSS pixels and 2×, gets a 960×540 canvas that the
+// screen scales up, a quarter of the pixels to fill. Nothing to do in the game: fit.dpr says 1.
 
 const INSET_SIDES = ['top', 'right', 'bottom', 'left']
+/** True where the launcher or the app says this device is slow. No hint (outside them, or an older one) means normal. */
+const lowPerformance = () => globalThis.pushplay?.device?.performance === 'low'
 
 export function fitCanvas(canvas, { w = 1280, h = 800, maxDpr = 2, integer = false, letterbox = '#000', context = '2d', buffer, orientation, fill = false } = {}) {
   // getContext('2d') returns null on a canvas that already has a WebGL context.
@@ -71,7 +79,7 @@ export function fitCanvas(canvas, { w = 1280, h = 800, maxDpr = 2, integer = fal
     resize() {
       let scale = Math.min(innerWidth / w, innerHeight / h) || 1
       if (integer) scale = scale >= 1 ? Math.floor(scale) : 1 / Math.ceil(1 / scale)
-      const dpr = Math.min(devicePixelRatio || 1, maxDpr)
+      const dpr = Math.min(devicePixelRatio || 1, maxDpr, lowPerformance() ? 1 : Infinity)
       fit.scale = scale
       fit.dpr = dpr
       // With fill the space grows to the window's shape (whole units, so nothing is cut off).

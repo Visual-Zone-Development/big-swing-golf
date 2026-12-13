@@ -2,7 +2,7 @@
 // course is written as nothing but data, and a course's own lie (Test Flats' ice) plays as its data says.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { clubFor, COURSE, HOLES, holeYards, routesOf, useCourse } from '../src/course.js'
+import { ALL_HOLES, clubFor, COURSE, HOLES, holeYards, routesOf, useCourse } from '../src/course.js'
 import { greenHeight, greenReach } from '../src/green.js'
 import { bearing } from '../src/putting.js'
 import { COURSES, courseById, pickable } from '../src/courses/index.js'
@@ -12,6 +12,8 @@ import { strike } from '../src/shot.js'
 import { CLUBS, TUNING, YD } from '../src/tuning.js'
 import seaside from '../src/courses/seaside.js'
 import testFlats from '../src/courses/test-flats.js'
+import snow from '../src/courses/snow.js'
+import volcano from '../src/courses/volcano.js'
 
 after(() => useCourse(seaside))
 
@@ -105,24 +107,22 @@ test('the picker lists the courses players can pick: the test course only with ?
   }
 })
 
-test('Seaside has two ways round: the front 3 (par 11, its bests under the old key) and all 9 (par 34, their own)', () => {
-  assert.deepEqual(routesOf(seaside).map((r) => [r.id, r.name, r.holes.length, r.par, r.key]), [
-    ['front', 'Front 3', 3, 11, 'seaside'],
-    ['all', 'All 9', 9, 34, 'seaside-all']
-  ])
-  useCourse(seaside, 'all')
-  assert.equal(HOLES.length, 9)
-  assert.deepEqual(COURSE, { id: 'seaside', key: 'seaside-all', name: 'Seaside', route: 'All 9', routeId: 'all', par: 34 })
-  // Playing the front 3, the ground is still shaped by all nine: the back six's greens are there.
-  useCourse(seaside, 'front')
-  assert.equal(HOLES.length, 3)
+test('every course is played as its 3 holes (0.21.0), under the bests it always had; an old pick of all 9 plays the 3', () => {
+  for (const [def, key, par] of [[seaside, 'seaside', 11], [snow, 'snow-front', 12], [volcano, 'volcano-front', 11]]) {
+    assert.deepEqual(routesOf(def).map((r) => [r.holes.length, r.par, r.key]), [[3, par, key]], def.id)
+    useCourse(def, 'all')
+    assert.equal(HOLES.length, 3)
+    assert.deepEqual(COURSE, { id: def.id, key, name: def.name, route: '', routeId: 'front', par })
+  }
+  // The ground is still shaped by all nine of Seaside's: the back six's greens are there.
+  useCourse(seaside)
   const home = seaside.holes[8]
   assert.equal(lieAt(home.cup.x, home.cup.z), 'green')
 })
 
 test('the back six play as golf: a drive to where the game aims it finds the fairway, the approach from there finds the green, and a par 3’s tee shot finds the green', () => {
-  useCourse(seaside, 'all')
-  for (const h of HOLES.slice(3)) {
+  useCourse(seaside)
+  for (const h of ALL_HOLES.slice(3)) {
     const play = (from, to, opts = {}) => {
       const yd = Math.hypot(to.x - from.x, to.z - from.z) / YD
       const c = CLUBS[clubFor(yd, CLUBS)]
@@ -144,10 +144,10 @@ test('the back six play as golf: a drive to where the game aims it finds the fai
 })
 
 test('the back six are laid out like the front: tees on the flat, raised greens with level aprons, traps that lie as traps, and lengths for their par', () => {
-  useCourse(seaside, 'all')
-  const pars = HOLES.slice(3).map((h) => h.par).sort()
+  useCourse(seaside)
+  const pars = ALL_HOLES.slice(3).map((h) => h.par).sort()
   assert.deepEqual(pars, [3, 3, 4, 4, 4, 5], 'two par 3s, three par 4s and a par 5')
-  for (const h of HOLES.slice(3)) {
+  for (const h of ALL_HOLES.slice(3)) {
     assert.equal(groundHeight(h.tee.x, h.tee.z), 0, `${h.name}: the tee is on the flat`)
     assert.equal(lieAt(h.cup.x, h.cup.z), 'green')
     assert.ok(groundHeight(h.cup.x, h.cup.z) > 0.1, `${h.name}: raised`)
@@ -156,20 +156,18 @@ test('the back six are laid out like the front: tees on the flat, raised greens 
     assert.ok(yd >= lo && yd <= hi, `${h.name}: ${yd} yd for a par ${h.par}`)
     for (const e of h.sand) assert.equal(lieAt(e.x, e.z), 'bunker', `${h.name}: the bunker at ${e.x}, ${e.z}`)
     for (const e of h.water) assert.equal(lieAt(e.x, e.z), 'water', `${h.name}: the pond`)
-    for (const o of HOLES) if (o !== h) assert.equal(greenHeight(h.green.x, h.green.z, o.green), 0, `${h.name} and ${o.name} overlap`)
+    for (const o of ALL_HOLES) if (o !== h) assert.equal(greenHeight(h.green.x, h.green.z, o.green), 0, `${h.name} and ${o.name} overlap`)
   }
   useCourse(seaside)
 })
 
 // ---- Frostpine (snow) and Ember Isle (volcano) -------------------------------------------------------
-import snow from '../src/courses/snow.js'
-import volcano from '../src/courses/volcano.js'
 import { liftAt, lieRule } from '../src/links.js'
 
 /** The drive the game sets up and the approaches from there, the way the back six were checked. */
 function playsAsGolf(def) {
-  useCourse(def, 'all')
-  for (const h of HOLES) {
+  useCourse(def)
+  for (const h of ALL_HOLES) {
     const play = (from, to) => {
       const yd = Math.hypot(to.x - from.x, to.z - from.z) / YD
       const c = CLUBS[clubFor(yd, CLUBS)]
@@ -191,10 +189,10 @@ function playsAsGolf(def) {
   useCourse(seaside)
 }
 
-test('Frostpine and Ember Isle are nine holes each, front 3 or all 9, plain data, and play as golf', () => {
+test('Frostpine and Ember Isle have nine holes each (played as the front 3), plain data, and every one plays as golf', () => {
   for (const def of [snow, volcano]) {
     assert.equal(def.holes.length, 9)
-    assert.deepEqual(routesOf(def).map((r) => [r.id, r.holes.length]), [['front', 3], ['all', 9]])
+    assert.deepEqual(routesOf(def).map((r) => [r.id, r.holes.length]), [['front', 3]])
     assert.deepEqual(JSON.parse(JSON.stringify(def)), def, def.name)
     const pars = def.holes.map((h) => h.par)
     assert.ok(pars.includes(3) && pars.includes(4) && pars.includes(5), `${def.name}: a mix of pars`)
@@ -203,7 +201,7 @@ test('Frostpine and Ember Isle are nine holes each, front 3 or all 9, plain data
 })
 
 test('Frostpine: off the fairway is deep snow (stops a ball dead, cuts the next shot), the frozen lake skids, and one hole is played down the ski slope', () => {
-  useCourse(snow, 'all')
+  useCourse(snow)
   const club = CLUBS.find((c) => c.id === '7i')
   const lake = snow.holes[4].patches[0]
   assert.equal(lieAt(lake.x, lake.z), 'ice')
@@ -229,7 +227,7 @@ test('Frostpine: off the fairway is deep snow (stops a ball dead, cuts the next 
 })
 
 test('Ember Isle: lava is a hazard the ball sinks in (a penalty), a steam vent puffing knocks a rolling ball away, the bunkers are black ash, and the last hole climbs to the crater', () => {
-  useCourse(volcano, 'all')
+  useCourse(volcano)
   const river = volcano.holes[1].patches[0]
   assert.equal(lieAt(river.x, river.z), 'lava')
   const rule = lieRule('lava', TUNING.ball, CLUBS[0])

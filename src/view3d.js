@@ -16,7 +16,8 @@ import { addProps, createScenery } from './scenery.js'
 import { clothMaterial, pennantGeometry } from './cloth.js'
 import { loadBeans } from './beans/beans.js'
 import { GREEN, puttHeight } from './putting.js'
-import { buildMiniHole } from './minigolf-view.js'
+import { buildMiniHole, FELT_LIFT } from './minigolf-view.js'
+import { GREEN_LIFT } from './green.js'
 import { groundHeight } from './terrain.js'
 import { createLighting } from './lighting.js'
 
@@ -170,8 +171,8 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
   // an aim line of short dashes that hugs the slope.
   const cup = new THREE.Group()
   const cupR = TUNING.putting.cup
-  const hole = new THREE.Mesh(new THREE.CircleGeometry(cupR, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#10240c', polygonOffset: true, polygonOffsetFactor: -2 }))
-  const liner = new THREE.Mesh(new THREE.RingGeometry(cupR, cupR + 0.025, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', polygonOffset: true, polygonOffsetFactor: -2 }))
+  const hole = new THREE.Mesh(new THREE.CircleGeometry(cupR, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#10240c', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }))
+  const liner = new THREE.Mesh(new THREE.RingGeometry(cupR, cupR + 0.025, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }))
   const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.3, 8, 6).translate(0, 1.15, 0), new THREE.MeshLambertMaterial({ color: '#fff8ec' }))
   const pin = new THREE.Mesh(pennantGeometry(0.55, 0.34, 8, 3), clothMaterial({ color: '#ff5c8a' }, 0.55))
   pin.position.y = 2.25
@@ -182,6 +183,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
   const UP = new THREE.Vector3(0, 1, 0)
   const slope = new THREE.Vector3()
   cup.add(lip, stick, pin)
+  const cupParts = new Set([hole, liner, stick, pin])
   cup.visible = false
   scene.add(cup)
   const others = new THREE.InstancedMesh(new THREE.SphereGeometry(TUNING.ball.radius, 14, 10), new THREE.MeshStandardMaterial({ roughness: 0.3 }), 4)
@@ -286,7 +288,10 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
     puttAim.visible = Boolean(P) && o.mode === 'putt'
     others.count = 0
     if (flag) {
-      cup.position.set(flag.x, ph(flag.x, flag.z) + 0.006, -flag.z)
+      // Just above the green as drawn (its mesh sits GREEN_LIFT over its surface, a mini golf
+      // hole's felt FELT_LIFT): drawn under it, the cup sank into the grass wherever the depth
+      // bias was too small to lift it out (a green tilted toward the camera, a far-off flag).
+      cup.position.set(flag.x, ph(flag.x, flag.z) + (G.mini ? FELT_LIFT : GREEN_LIFT) + 0.004, -flag.z)
       // The ground's normal at the cup (the view's z is the game's −z).
       const e = 0.12
       slope.set(-(ph(flag.x + e, flag.z) - ph(flag.x - e, flag.z)) / (2 * e), 1, (ph(flag.x, flag.z + e) - ph(flag.x, flag.z - e)) / (2 * e)).normalize()
@@ -445,10 +450,7 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
       follow(o.dt, o.snap ? 99 : 3)
     } else if (o.mode === 'putt' && P) {
       // Putting address: low behind the ball, looking along the aim toward the cup.
-      const { bx, by, bz, s: ps, c: pc } = puttFrame(P, b)
-      const ahead = Math.min(7, Math.hypot(P.cup.x - bx, P.cup.z - bz) * 0.55)
-      want.pos.set(bx - ps * 3.4, by + 1.45, -(bz - pc * 3.4))
-      want.look.set(bx + ps * ahead, by, -(bz + pc * ahead))
+      puttAddress(P, b, want, o.hand)
       follow(o.dt, o.snap ? 99 : 5)
     } else if ((o.mode === 'roll' || o.mode === 'rolled') && P) {
       // Rolling: follow behind and above the ball along the putt's line; once it stops, look down at it.
@@ -581,16 +583,13 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
     },
     lighting,
     /** Jump the camera straight to its address spot (a new turn). */
-    /** Jump the camera straight behind a putt (from, cup: {x, z}; dir radians). */
-    snapPutt(P) {
+    /** Jump the camera straight behind a putt (from, cup: {x, z}; dir radians), off the golfer's side (hand). */
+    snapPutt(P, hand = 'R') {
       if (P.green?.mini) {
         miniFrame(P.green.mini, cam)
         return
       }
-      const { bx, by, bz, s: ps, c: pc } = puttFrame(P, { x: P.from.x, y: puttHeight(P.from.x, P.from.z, P.green ?? GREEN), z: P.from.z })
-      const ahead = Math.min(7, Math.hypot(P.cup.x - bx, P.cup.z - bz) * 0.55)
-      cam.pos.set(bx - ps * 3.4, by + 1.45, -(bz - pc * 3.4))
-      cam.look.set(bx + ps * ahead, by, -(bz + pc * ahead))
+      puttAddress(P, { x: P.from.x, y: puttHeight(P.from.x, P.from.z, P.green ?? GREEN), z: P.from.z }, cam, hand)
     },
     /** Jump the camera straight to the address view: aim degrees, the golfer's hand, and the spot ({x, z}, the tee by default). */
     snap(aimDeg = 0, hand = 'R', at = null) {
@@ -674,6 +673,22 @@ export function createView(canvas, { width = W, height = H, preserve = false, fu
       if (!g) return null
       return this.project({ x: g.side * YD, y: 7.6, z: g.yards * YD })
     },
+    /**
+     * For the tests: how far (m) the middle of the cup sits above the ground drawn under it (the
+     * green's own mesh, or a mini golf hole's felt), or null with no cup. Below 0, it's hidden.
+     */
+    cupClearance() {
+      if (!cup.visible) return null
+      scene.updateMatrixWorld()
+      const shown = (o) => {
+        for (; o; o = o.parent) if (!o.visible) return false
+        return true
+      }
+      const ray = new THREE.Raycaster(new THREE.Vector3(cup.position.x, cup.position.y + 1.5, cup.position.z), new THREE.Vector3(0, -1, 0), 0, 3)
+      ray.camera = camera
+      const ground = ray.intersectObjects(scene.children, true).find((h) => h.object.isMesh && !h.object.isInstancedMesh && shown(h.object) && !cupParts.has(h.object) && h.object.geometry.attributes.position.count > 200)
+      return ground ? cup.position.y - ground.point.y : null
+    },
     flagTop() {
       if (!cup.visible) return null
       return this.project({ x: cup.position.x, y: cup.position.y + 2.45 * stick.scale.y, z: -cup.position.z })
@@ -718,6 +733,28 @@ function miniFrame(H, target) {
 /** A putt's ball and line: the ball's spot and the aim's sine and cosine. */
 function puttFrame(P, b) {
   return { bx: b.x, by: b.y ?? 0, bz: b.z, s: Math.sin(P.dir), c: Math.cos(P.dir) }
+}
+
+/**
+ * The putting address view into `into` ({ pos, look }): behind the ball, looking along the aim
+ * toward the cup, and high enough to look down on the cup at PUTT_VIEW or more. From 1.45 m up
+ * the cup was a sliver on a long or downhill putt, and a crest on the way hid it altogether. It
+ * stands a little off the line on the side away from the golfer (who stands left of a
+ * right-hander's ball), so their head and hat never cover the cup.
+ */
+const PUTT_BACK = 3.4
+const PUTT_SIDE = 0.75
+const PUTT_VIEW = Math.tan((15 * Math.PI) / 180)
+function puttAddress(P, b, into, hand = 'R') {
+  const { bx, by, bz, s: ps, c: pc } = puttFrame(P, b)
+  const dist = Math.hypot(P.cup.x - bx, P.cup.z - bz)
+  const ahead = Math.min(7, dist * 0.55)
+  const cupY = puttHeight(P.cup.x, P.cup.z, P.green ?? GREEN)
+  const up = Math.min(3.2, Math.max(1.45, cupY - by + PUTT_VIEW * (PUTT_BACK + dist)))
+  const side = hand === 'L' ? -PUTT_SIDE : PUTT_SIDE
+  // Right of the line: (cos, −sin) of the aim in game space.
+  into.pos.set(bx - ps * PUTT_BACK + pc * side, by + up, -(bz - pc * PUTT_BACK - ps * side))
+  into.look.set(bx + ps * ahead, by, -(bz + pc * ahead))
 }
 
 /** A software renderer (SwiftShader, llvmpipe): there's no GPU, so every pixel costs. */

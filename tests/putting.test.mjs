@@ -2,7 +2,7 @@
 // becomes a putt. Run: node --test games/big-swing-golf/tests/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bearing, describePutt, FT, GREEN, holeAt, HOLES, planPutt, practicePutt, puttHeight, puttSpeed, puttStandings, puttStroke, readPutt, rollPutt, settlePutt, surfaceOf } from '../src/putting.js'
+import { bearing, describePutt, FT, GREEN, holeAt, HOLES, planPutt, practicePutt, puttHeight, puttSpeed, puttStroke, readPutt, rollPutt, settlePutt, surfaceOf } from '../src/putting.js'
 import { TUNING } from '../src/tuning.js'
 
 const P = TUNING.putting
@@ -182,14 +182,4 @@ test('a miss is described against the line: short or long, left or right', () =>
   assert.equal(describePutt(from, { x: cup.x, z: cup.z - 0.6 }, cup, false).text, '2.0 ft short')
   assert.equal(describePutt(from, { x: cup.x - 0.3, z: cup.z + 0.3 }, cup, false).text, '1.0 ft long, 1.0 ft left')
   assert.equal(describePutt(from, cup, cup, true).text, 'Holed!')
-})
-
-test('the Putting challenge ranks fewest putts first', () => {
-  const order = puttStandings([
-    { id: 'a', name: 'A', card: [2, 3, 2] },
-    { id: 'b', name: 'B', card: [1, 2, 2] },
-    { id: 'c', name: 'C', card: [2, 2, 3] }
-  ])
-  assert.deepEqual(order.map((r) => r.id), ['b', 'a', 'c'])
-  assert.deepEqual(order.map((r) => r.total), [5, 7, 7])
 })

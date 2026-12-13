@@ -153,10 +153,8 @@ export default {
       water: []
     }
   ],
-  routes: [
-    { id: 'front', name: 'Front 3', holes: [0, 1, 2] },
-    { id: 'all', name: 'All 9', holes: [0, 1, 2, 3, 4, 5, 6, 7, 8] }
-  ],
+  // Played as the front 3 (0.21.0: only 3-hole rounds for now; its bests stay under '<id>-front').
+  routes: [{ id: 'front', name: '', holes: [0, 1, 2] }],
   // No sea: snowy mountains all round.
   land: {
     coast: [],

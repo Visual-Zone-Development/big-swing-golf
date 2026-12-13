@@ -32,8 +32,8 @@ export const GREEN = {
 }
 
 /**
- * The Putting challenge's nine holes: where the cup is and where everyone starts, in metres from
- * the green's middle. Short ones and long ones, straight ones and big breakers, all putting
+ * The practice green's nine cups: where the cup is and where a putt to it starts, in metres from
+ * the green's middle (practicePutt picks one and a fresh spot for every putt). Short ones and long ones, straight ones and big breakers, all putting
  * roughly downrange (the sea behind the cup).
  */
 export const HOLES = [
@@ -308,12 +308,4 @@ export function practicePutt(n, rand = Math.random, G = GREEN) {
     if (greenReach(start.x, start.z, G) < 0.85) return { cup, start }
   }
   return holeAt(n, G)
-}
-
-/** The Putting challenge's scoreboard: fewest putts first (ties keep seat order). */
-export function puttStandings(seats) {
-  return seats
-    .map((s, i) => ({ s, i, total: (s.card ?? []).reduce((a, x) => a + x, 0) }))
-    .sort((a, b) => a.total - b.total || a.i - b.i)
-    .map(({ s, total }) => ({ id: s.id, name: s.name, total }))
 }

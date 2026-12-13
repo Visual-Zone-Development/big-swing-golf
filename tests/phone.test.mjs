@@ -181,6 +181,23 @@ test('the TV\u2019s menu shows on the phone as buttons, and taps go back to the 
   await page.close()
 })
 
+test('a value with a line about it (a level in the pause menu) keeps its ‹ › and shows the line under it, following the value', async () => {
+  await open()
+  const show = (value, sub) =>
+    page.evaluate(([value, sub]) => {
+      Object.assign(window.controller.public, { paused: true, menu: { title: 'Paused', sel: 'level', items: [{ id: 'resume', label: 'Resume', value: null }, { id: 'level', label: "Ada's level", value, sub }] } })
+      window.controller.emit('update', window.controller)
+    }, [value, sub])
+  await show('Normal', 'Some help: straighter shots, putts read for you')
+  assert.equal(await page.locator('#menu-items .value-note').textContent(), 'Some help: straighter shots, putts read for you')
+  await page.getByRole('button', { name: "Ada's level: less" }).click()
+  assert.deepEqual((await page.evaluate(() => window.__sent)).filter((d) => d.menu).map((d) => d.menu), [{ id: 'level', step: -1 }])
+  await show('Easy', 'Big help: soft swings go far, putts read and given')
+  assert.equal(await page.locator('#menu-items .value-note').textContent(), 'Big help: soft swings go far, putts read and given')
+  await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/phone-pause-level.png` : undefined })
+  await page.close()
+})
+
 test('the phone shows which golfer you are, in their colour', async () => {
   await open()
   await page.evaluate(() => {

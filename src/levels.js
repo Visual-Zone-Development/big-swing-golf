@@ -15,7 +15,7 @@ export const DEFAULT_LEVEL = 'normal'
 export const levelId = (id) => (LEVELS.includes(id) ? id : DEFAULT_LEVEL)
 
 /**
- * Everything a level decides: { id, label, sub, icon, strength, assist, read, meter, P, gimme }.
+ * Everything a level decides: { id, label, sub, points, meterPoint, icon, strength, assist, read, meter, P, gimme }.
  * meter is TUNING.meter and P is TUNING.putting, each with the level's overrides on top.
  */
 export function levelOf(id, T = TUNING) {
@@ -25,6 +25,8 @@ export function levelOf(id, T = TUNING) {
     id: key,
     label: L.label,
     sub: L.sub,
+    points: L.points,
+    meterPoint: L.meterPoint,
     icon: L.icon,
     strength: L.strength,
     assist: L.assist,

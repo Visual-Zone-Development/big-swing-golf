@@ -101,14 +101,10 @@ async function startParty(t, phones, { ready = true, ...opts } = {}) {
   // The course: then which course (Seaside, unless the test says).
   if (t.mode === 'course') {
     await t.page.waitForFunction(() => window.__game.state.screen === 'coursePick' && window.__game.party.public.menu?.title === 'Which course?')
-    // A course, then (when it has more than one way round) how many holes.
-    const [course, route] = (t.course ?? 'seaside:front').split(':')
+    // A course (every one plays its 3 holes: there's no How many holes? since 0.21.0).
+    const course = t.course ?? 'seaside'
     t.say(phones[0][0], { menu: { id: course } })
     if (course === 'random') await opts.random()
-    else if (course !== 'test-flats') {
-      await t.page.waitForFunction(() => window.__game.state.screen === 'routePick' && window.__game.party.public.menu?.title === 'How many holes?')
-      t.say(phones[0][0], { menu: { id: `${course}:${route}` } })
-    }
   }
   await t.page.waitForFunction(() => window.__game.state.screen === 'playing')
   if (!ready) return
@@ -449,8 +445,13 @@ test('the Target challenge calls a green for every ball: the game picks the club
 })
 
 /** The game startParty's first phone picks: practice → targets → putting → putts → course, by index. */
+/** The cup's middle is drawn on top of the green under it (never sunk into the grass). */
+async function cupOnTop(t, where) {
+  const c = await t.state(() => window.__game.view.cupClearance())
+  assert.ok(c !== null && c > 0.001 && c < 0.02, `${where}: the cup is ${c === null ? 'not drawn' : `${(c * 1000).toFixed(1)} mm above the green`}`)
+}
 async function chooseMode(t, steps) {
-  t.mode = ['practice', 'targets', 'putting', 'putts', 'course', 'mini'][steps]
+  t.mode = ['practice', 'targets', 'putting', 'course', 'mini'][steps]
 }
 /** A phone putt: its stroke speed at impact (deg/s), square. */
 const putt = (speed) => ({ speed, peak: speed, face: 0, path: 0, back: 12, tempo: 1.6, hand: 'R', ms: 0 })
@@ -475,6 +476,7 @@ test('on the putting green a phone gets the putter and the putting reader, and i
   t.say('p1', { club: 3 }) // there's only the putter
   await t.page.waitForTimeout(150)
   assert.equal(await t.state(() => window.__game.state.seats[0].club), 0)
+  await cupOnTop(t, 'the practice green')
   const start = await t.state(() => window.__game.state.seats[0].ball)
   t.say('p1', { shot: putt(60) })
   await t.page.waitForFunction(() => window.__game.state.phase === 'result', null, { timeout: 10000 })
@@ -489,39 +491,14 @@ test('on the putting green a phone gets the putter and the putting reader, and i
   await t.page.close()
 })
 
-test('the Putting challenge: farthest from the cup putts next, putts are counted per hole, fewest wins', async () => {
-  const t = await tv()
-  await chooseMode(t, 3)
-  await t.page.evaluate(() => (window.__game.TUNING.putting.holes = 2)) // two holes keep the test short
-  await startParty(t, [['p1', 'Ada'], ['p2', 'Bo']])
-  assert.equal(await t.state(() => window.__game.state.mode), 'putts')
-  assert.match(await t.state(() => window.__game.party.public.ballsLeft), /^Hole 1 of 2/)
-  assert.equal(await t.state(() => window.__game.party.public.turnName), 'Ada')
-  await puttAndWait(t, 'p1', 50) // Ada rolls it up, but not in: Bo is now farther
-  assert.equal(await t.state(() => window.__game.party.public.turnName), 'Bo')
-  await puttAndWait(t, 'p2', 1) // Bo barely moves it: still farthest, Bo again
-  assert.equal(await t.state(() => window.__game.party.public.turnName), 'Bo')
-  await puttAndWait(t, 'p2', 1)
-  // From here every putt is a gimme (in, one more putt): Bo 4 on hole 1, Ada 3.
-  await t.page.evaluate(() => (window.__game.TUNING.putting.gimme = 1000))
-  await puttAndWait(t, 'p2', 1)
-  await puttAndWait(t, 'p1', 1)
-  assert.match(await t.state(() => window.__game.party.public.ballsLeft), /^Hole 2 of 2/)
-  const cards = await t.state(() => window.__game.state.seats.map((s) => s.card))
-  assert.deepEqual(cards, [[3], [4]])
-  await puttAndWait(t, 'p1', 1)
-  await puttAndWait(t, 'p2', 1)
-  await t.page.waitForFunction(() => window.__game.state.screen === 'gameover')
-  assert.deepEqual(await t.state(() => window.__game.state.seats.map((s) => s.card)), [[3, 2], [4, 2]])
-  assert.equal(await t.state(() => window.__game.party.public.cards.map((c) => `${c.name} ${c.score}`).join(', ')), 'Ada 5, Bo 6')
-  // Results on the phones; Choose a game opens the picker, and putting practice starts.
-  await t.page.waitForFunction(() => window.__game.party.public.menu?.title === 'Challenge over')
-  t.say('p2', { menu: { id: 'pick' } })
-  await t.page.waitForFunction(() => window.__game.party.public.menu?.title === 'What are we playing?')
-  t.say('p2', { menu: { id: 'putting' } })
-  await t.page.waitForFunction(() => window.__game.state.screen === 'playing' && window.__game.state.mode === 'putting')
-  assert.deepEqual(t.errors, [])
-  await t.page.close()
+test('the Putting challenge is gone (putting practice stays): a save that last played it comes back on putting practice', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  await page.addInitScript(() => localStorage.setItem('big-swing-golf-settings-v1', JSON.stringify({ mode: 'putts' })))
+  await page.goto(base)
+  await page.waitForFunction(() => window.__game?.state?.screen === 'title')
+  assert.equal(await page.evaluate(() => window.__game.state.mode), 'putting')
+  assert.ok(!(await page.evaluate(() => window.__game.pickMenu.items.map((i) => i.id))).includes('putts'))
+  await page.close()
 })
 
 test('with the help on, the aim allows for the break and a stroke back to the phone’s mark sinks the putt', async () => {
@@ -879,7 +856,7 @@ test('every menu’s words stay inside their boxes at every text size, and the S
     }
     // The game picker: every game, and its card.
     await t.page.evaluate(() => (window.__game.state.screen = 'pick'))
-    for (const id of ['practice', 'targets', 'putting', 'putts', 'course', 'mini', 'back']) {
+    for (const id of ['practice', 'targets', 'putting', 'course', 'mini', 'back']) {
       await t.page.evaluate((id) => window.__game.pickMenu.select(id), id)
       await frames(t.page)
       assert.deepEqual(await t.state(() => window.__game.overflow), [], `picker, ${id}, text ${size}`)
@@ -913,7 +890,7 @@ test('every menu’s words stay inside their boxes at every text size, and the S
 
 test('the course: two phones tee off in turn, the farthest from the pin plays next, the green switches to putting, holing out moves everyone to the next tee, and the third hole ends the round with a scorecard', async () => {
   const t = await tv()
-  await chooseMode(t, 4) // the course
+  await chooseMode(t, 3) // the course
   await startParty(t, [['p1', 'Ada'], ['p2', 'Bo']])
   assert.equal(await t.state(() => window.__game.state.mode), 'course')
   assert.equal(await t.state(() => window.__game.party.public.putting), false)
@@ -951,6 +928,7 @@ test('the course: two phones tee off in turn, the farthest from the pin plays ne
     g.state.phase = 'result'
   })
   await t.page.waitForFunction(() => window.__game.state.phase === 'aim' && window.__game.party.public.putting === true)
+  await cupOnTop(t, 'hole 1')
   assert.equal(await t.state(() => window.__game.party.public.turn), 'p2')
   assert.deepEqual(await t.state(() => window.__game.party.public.clubs.map((c) => c.short)), ['PT'])
   // Inside the gimme: any decent stroke finishes it.
@@ -986,6 +964,7 @@ test('the course: two phones tee off in turn, the farthest from the pin plays ne
     })
     for (const id of ['p2', 'p1']) {
       await t.page.waitForFunction((id) => window.__game.state.phase === 'aim' && window.__game.party.public.putting === true && window.__game.party.public.turn === id, id)
+      await cupOnTop(t, `hole ${n + 1}`)
       const b = await t.page.evaluate((id) => window.__game.party.views[id].puttMark * window.__game.party.public.swing.backFull, id)
       t.say(id, { shot: { ...putt(400), back: b } })
       await t.page.waitForFunction(() => window.__game.state.phase === 'result', null, { timeout: 10000 })
@@ -1015,7 +994,7 @@ test('courses are data: with ?testcourse the picker offers Test Flats, it is bui
   assert.deepEqual(await t.state(() => window.__game.view.builtCourses()), ['seaside'])
   assert.deepEqual(await t.state(() => window.__game.coursePickMenu.items.map((i) => i.id)), ['seaside', 'snow', 'volcano', 'test-flats', 'random', 'back'])
   t.mode = 'course'
-  t.course = 'test-flats:all'
+  t.course = 'test-flats'
   await startParty(t, [['p1', 'Ada']])
   assert.deepEqual(await t.state(() => window.__game.view.builtCourses()), ['seaside', 'test-flats'])
   assert.match(await t.state(() => window.__game.party.public.ballsLeft), /^Hole 1 of 2 · Ice Strip · par 4 · Ada is away/)
@@ -1064,55 +1043,43 @@ test('the course picker shows each course’s picture, holes and best round; bes
   await key(t.page, 'Enter')
   await t.page.waitForFunction(() => window.__game.state.screen === 'coursePick')
   await frames(t.page)
-  // Which course?: a card per course, all of it, and a best from either way round.
-  assert.deepEqual(await t.state(() => window.__game.hud.courseCard), { id: 'seaside', title: 'Seaside', sub: '3 or 9 holes · par 11 or 34', best: 'Best round: 13 (Ada) · Front 3' })
+  // Which course?: a card per course, its 3 holes and par, and the best round on it.
+  assert.deepEqual(await t.state(() => window.__game.hud.courseCard), { id: 'seaside', title: 'Seaside', sub: '3 holes · par 11', best: 'Best round: 13 (Ada)' })
   await t.page.evaluate(() => window.__game.coursePickMenu.select('snow'))
   await frames(t.page)
-  assert.deepEqual(await t.state(() => window.__game.hud.courseCard), { id: 'snow', title: 'Frostpine', sub: '3 or 9 holes · par 12 or 34', best: '' })
+  assert.deepEqual(await t.state(() => window.__game.hud.courseCard), { id: 'snow', title: 'Frostpine', sub: '3 holes · par 12', best: '' })
   await t.page.evaluate(() => window.__game.coursePickMenu.select('test-flats'))
   await frames(t.page)
   assert.deepEqual(await t.state(() => window.__game.hud.courseCard), { id: 'test-flats', title: 'Test Flats', sub: '2 holes · par 7', best: '' })
-  // Seaside, then How many holes?: each way round with its own best.
-  await t.page.evaluate(() => window.__game.coursePickMenu.select('seaside'))
-  await key(t.page, 'Enter')
-  await t.page.waitForFunction(() => window.__game.state.screen === 'routePick')
-  await frames(t.page)
-  assert.deepEqual(await t.state(() => window.__game.hud.courseCard), { id: 'seaside', title: 'Seaside · Front 3', sub: '3 holes · par 11', best: 'Best round: 13 (Ada)' })
-  await key(t.page, 'ArrowDown')
-  await frames(t.page)
-  assert.deepEqual(await t.state(() => window.__game.hud.courseCard), { id: 'seaside', title: 'Seaside · All 9', sub: '9 holes · par 34', best: '' }, 'all nine have their own bests')
   for (const size of [1, 1.5]) {
     await t.page.evaluate((size) => (window.__game.settings.data.textScale = size), size)
     await frames(t.page)
     assert.deepEqual(await t.state(() => window.__game.overflow), [], `text ${size}`)
   }
-  // Back goes to the course picker, then the game picker.
-  await key(t.page, 'Backspace')
-  await t.page.waitForFunction(() => window.__game.state.screen === 'coursePick')
+  // Back goes to the game picker.
   await key(t.page, 'Backspace')
   await t.page.waitForFunction(() => window.__game.state.screen === 'pick')
   assert.deepEqual(t.errors, [])
   await t.page.close()
 })
 
-test('Random course: a phone rolls a course, picks 3 holes, enters a friend’s code, sees that course and plays it under its own name and bests', async () => {
+test('Random course: a phone rolls a 3-hole course, rolls another, enters a friend’s code, sees that course and plays it under its own name and bests', async () => {
   const t = await tv()
   t.mode = 'course'
   t.course = 'random'
   await startParty(t, [['p1', 'Ada'], ['p2', 'Bo']], { random: async () => {
-    // The course on offer: its code on the Play tile and the card, 9 holes to start.
+    // The course on offer: its code on the Play tile and the card, 3 holes (the only length since 0.21.0).
     await t.page.waitForFunction(() => window.__game.state.screen === 'randomPick' && window.__game.party.public.menu?.title === 'Random course')
     const first = await t.state(() => window.__game.gen.code)
     const menu = () => t.state(() => window.__game.party.public.menu)
-    assert.deepEqual((await menu()).items.map((i) => i.id), ['play', 'holes', 'another', 'code', 'back'])
+    assert.deepEqual((await menu()).items.map((i) => i.id), ['play', 'another', 'code', 'back'])
     assert.match((await menu()).items[0].label, new RegExp(`^Play Course ${first}$`))
-    assert.match((await menu()).items[0].sub, /^9 holes · par 34$/)
+    assert.match((await menu()).items[0].sub, /^3 holes · par 11$/)
     await frames(t.page)
     assert.equal((await t.state(() => window.__game.hud.courseCard)).title, `Course ${first}`)
-    // Another course: a new code. Then 3 holes.
+    // Another course: a new code, 3 holes again.
     t.say('p1', { menu: { id: 'another' } })
     await t.page.waitForFunction((first) => window.__game.gen.code !== first, first)
-    t.say('p1', { menu: { id: 'holes', step: 1 } })
     await t.page.waitForFunction(() => window.__game.party.public.menu?.items[0].sub === '3 holes · par 11')
     // Enter a code: a friend's, letter by letter from the phone (it starts from the one on offer).
     t.say('p1', { menu: { id: 'code' } })
@@ -1166,47 +1133,24 @@ test('Random course: a phone rolls a course, picks 3 holes, enters a friend’s 
   await t.page.close()
 })
 
-test('Seaside’s all 9: two phones play all nine holes in turn, the card reads par 34, and the best is kept apart from the front 3’s', async () => {
-  const t = await tv()
-  t.mode = 'course'
-  t.course = 'seaside:all'
-  await startParty(t, [['p1', 'Ada'], ['p2', 'Bo']])
-  assert.match(await t.state(() => window.__game.party.public.ballsLeft), /^Hole 1 of 9 · Lighthouse Point · par 4/)
-  const names = []
-  for (let n = 0; n < 9; n++) {
-    await t.page.waitForFunction((n) => window.__game.state.hole === n && window.__game.state.phase === 'aim', n)
-    names.push(await t.state(() => window.__game.party.public.ballsLeft.split(' · ')[1]))
-    // Both by the pin: one putt each.
-    await t.page.evaluate(() => {
-      const g = window.__game
-      for (const [i, d] of [[0, 0.5], [1, 0.8]]) g.state.seats[i].ball = { x: g.state.seats[i].cup.x, z: g.state.seats[i].cup.z - d }
-      g.state.resultTime = 99
-      g.state.phase = 'result'
-    })
-    for (let k = 0; k < 2; k++) {
-      await t.page.waitForFunction(() => window.__game.state.phase === 'aim' && window.__game.party.public.putting === true)
-      const id = await t.state(() => window.__game.party.public.turn)
-      const b = await t.page.evaluate((id) => window.__game.party.views[id].puttMark * window.__game.party.public.swing.backFull, id)
-      t.say(id, { shot: { ...putt(400), back: b } })
-      await t.page.waitForFunction(() => window.__game.state.phase === 'result', null, { timeout: 10000 })
-      await t.page.evaluate(() => (window.__game.state.resultTime = 99))
-    }
+test('only 3-hole rounds: every course starts its 3 holes straight from Which course? (no How many holes?), and an old pick of all 9 plays the 3', async () => {
+  for (const [course, first, par] of [['seaside', 'Lighthouse Point', 11], ['snow', 'Lantern Lane', 12], ['volcano', 'Jungle Start', 11]]) {
+    const t = await tv()
+    if (course === 'seaside') await t.page.evaluate(() => (window.__game.settings.data.course = 'seaside:all')) // last played all nine
+    t.mode = 'course'
+    t.course = course
+    await startParty(t, [['p1', 'Ada']], { ready: false })
+    assert.match(await t.state(() => window.__game.party.public.ballsLeft), new RegExp(`^Hole 1 of 3 · ${first} · par`))
+    assert.deepEqual(await t.state(() => ({ par: window.__game.course.par, route: window.__game.course.route })), { par, route: '' })
+    assert.deepEqual(t.errors, [])
+    await t.page.close()
   }
-  await t.page.waitForFunction(() => window.__game.state.screen === 'gameover')
-  assert.deepEqual(names, ['Lighthouse Point', 'Beach Hut Bay', 'Shady Hill', 'Cliff Walk', 'Cove Carry', 'Long Pines', 'Hilltop Hop', 'Ridge Run', 'Home Bend'])
-  const cards = await t.state(() => window.__game.state.seats.map((s) => s.card))
-  assert.deepEqual(cards, [Array(9).fill(1), Array(9).fill(1)])
-  const bests = await t.state(() => window.__game.save.data.courseBests)
-  assert.deepEqual(bests['seaside-all'], { Ada: 9, Bo: 9 })
-  assert.equal(bests.seaside?.Ada, undefined, 'the front 3’s bests are their own')
-  assert.deepEqual(t.errors, [])
-  await t.page.close()
 })
 
 test('Frostpine is another place: the range and the sea go, the evening sky has stars, snow falls; back on the range the resort is as it was', async () => {
   const t = await tv()
   t.mode = 'course'
-  t.course = 'snow:front'
+  t.course = 'snow'
   await startParty(t, [['p1', 'Ada']])
   assert.match(await t.state(() => window.__game.party.public.ballsLeft), /^Hole 1 of 3 · Lantern Lane · par 4/)
   await frames(t.page)
@@ -1228,7 +1172,7 @@ test('Frostpine is another place: the range and the sea go, the evening sky has 
 
 test('the course: from a bunker the game takes more club and a full swing goes about two-thirds as far', async () => {
   const t = await tv()
-  await chooseMode(t, 4) // the course
+  await chooseMode(t, 3) // the course
   await startParty(t, [['p1', 'Ada']])
   const place = (ball, hole = 0) =>
     t.page.evaluate(
@@ -1266,7 +1210,7 @@ test('after everyone joins, nobody is thrown onto the range: the phones get “W
   await t.page.waitForFunction(() => window.__game.state.screen === 'pick')
   const menu = await t.state(() => window.__game.party.public.menu)
   assert.equal(menu.title, 'What are we playing?')
-  assert.deepEqual(menu.items.map((i) => i.id), ['practice', 'targets', 'putting', 'putts', 'course', 'mini', 'back'])
+  assert.deepEqual(menu.items.map((i) => i.id), ['practice', 'targets', 'putting', 'course', 'mini', 'back'])
   assert.ok(menu.items.slice(0, 5).every((i) => i.sub && i.icon), 'each game has a line and an icon for its card')
   // Back to the lobby, and in again; then Bo (not the first to join) picks the course.
   t.say('p2', { menu: { id: 'back' } })
@@ -1278,13 +1222,8 @@ test('after everyone joins, nobody is thrown onto the range: the phones get “W
   await t.page.waitForFunction(() => window.__game.state.screen === 'coursePick' && window.__game.party.public.menu?.title === 'Which course?')
   const courses = await t.state(() => window.__game.party.public.menu)
   assert.deepEqual(courses.items.map((i) => i.id), ['seaside', 'snow', 'volcano', 'random', 'back'], 'the test course is only there with ?testcourse')
-  assert.deepEqual(courses.items.map((i) => [i.label, i.sub, i.icon]).slice(0, 3), [['Seaside', '3 or 9 holes', '🌊'], ['Frostpine', '3 or 9 holes', '❄️'], ['Ember Isle', '3 or 9 holes', '🌋']])
+  assert.deepEqual(courses.items.map((i) => [i.label, i.sub, i.icon]).slice(0, 3), [['Seaside', '3 holes · par 11', '🌊'], ['Frostpine', '3 holes · par 12', '❄️'], ['Ember Isle', '3 holes · par 11', '🌋']])
   t.say('p2', { menu: { id: 'seaside' } })
-  // …and how many holes.
-  await t.page.waitForFunction(() => window.__game.state.screen === 'routePick' && window.__game.party.public.menu?.title === 'How many holes?')
-  const routes = await t.state(() => window.__game.party.public.menu)
-  assert.deepEqual(routes.items.map((i) => [i.id, i.label, i.sub]), [['seaside:front', 'Front 3', '3 holes · par 11'], ['seaside:all', 'All 9', '9 holes · par 34'], ['back', 'Back', undefined]])
-  t.say('p2', { menu: { id: 'seaside:front' } })
   await t.page.waitForFunction(() => window.__game.state.screen === 'playing' && window.__game.state.mode === 'course')
   assert.equal(await t.state(() => window.__game.state.seats.length), 2)
   assert.deepEqual(t.errors, [])
@@ -1299,10 +1238,8 @@ async function soloGame(t, mode = 'practice') {
   await t.page.evaluate((m) => window.__game.pickMenu.select(m), mode)
   await key(t.page, 'Enter')
   if (mode === 'course') {
-    // Which course: Seaside is highlighted first, then its front 3; Enter, Enter plays it.
+    // Which course: Seaside is highlighted first; Enter plays its 3 holes.
     await t.page.waitForFunction(() => window.__game.state.screen === 'coursePick')
-    await key(t.page, 'Enter')
-    await t.page.waitForFunction(() => window.__game.state.screen === 'routePick')
     await key(t.page, 'Enter')
   }
   await t.page.waitForFunction(() => window.__game.state.screen === 'playing' && window.__game.state.phase === 'lineup')
@@ -1512,6 +1449,36 @@ test('whoever is up can change their difficulty from the pause menu, on any phon
   assert.equal(await t.state(() => window.__game.party.public.menu.items.find((i) => i.id === 'level').value), 'Easy')
   assert.equal(await t.state(() => window.__game.state.seats[1].level), 'normal')
   assert.equal(await t.state(() => JSON.parse(localStorage.getItem('big-swing-golf-save-v1')).levels.Ada), 'easy')
+  assert.deepEqual(t.errors, [])
+  await t.page.close()
+})
+
+test('changing a level says what it means: under the pause menu’s row on every phone, and in a card beside the TV’s rail, both following the change', async () => {
+  const t = await tv()
+  await startParty(t, [['p1', 'Ada'], ['p2', 'Bo']])
+  t.say('p2', { pause: true })
+  await t.page.waitForFunction(() => window.__game.party.public.menu?.title === 'Paused')
+  const levelItem = () => t.state(() => window.__game.party.public.menu.items.find((i) => i.id === 'level'))
+  assert.equal((await levelItem()).sub, 'Some help: straighter shots, putts read for you')
+  // On the TV the card shows once the row is picked, and changes with the level.
+  t.say('p2', { menu: { id: 'level', step: 1 } })
+  await t.page.waitForFunction(() => window.__game.state.seats[0].level === 'pro')
+  await frames(t.page)
+  assert.equal((await levelItem()).sub, 'No help: swing hard and square, read greens yourself')
+  const card = await t.state(() => window.__game.hud.levelCard)
+  assert.equal(card.name, 'Ada')
+  assert.equal(card.level, 'pro')
+  assert.deepEqual(card.points, ['Only a big, fast swing hits it full distance', 'No straightening: the ball goes where the club face points', 'No putt read, a stricter cup, and no putt is ever given'])
+  assert.ok(card.x >= 400 && card.x + card.w <= 1280 && card.y + card.h < 800 - 48 - 118, 'beside the rail, above the scores')
+  for (const size of [1, 1.5]) {
+    await t.page.evaluate((size) => (window.__game.settings.data.textScale = size), size)
+    await frames(t.page)
+    assert.deepEqual(await t.state(() => window.__game.overflow), [], `text ${size}`)
+  }
+  // Off the row, no card.
+  await t.page.evaluate(() => window.__game.pauseMenu.select('resume'))
+  await frames(t.page)
+  assert.equal(await t.state(() => window.__game.hud.levelCard), undefined)
   assert.deepEqual(t.errors, [])
   await t.page.close()
 })

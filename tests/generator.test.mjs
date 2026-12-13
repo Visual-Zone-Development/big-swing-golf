@@ -42,10 +42,10 @@ test('the same code and length always give the same course; another code gives a
 })
 
 test('laying out a course leaves the course being played as it was', () => {
-  useCourse(seaside, 'all')
+  useCourse(seaside)
   generateCourse('Q4ZM', 9)
   assert.equal(DEF, seaside)
-  assert.equal(COURSE.key, 'seaside-all')
+  assert.equal(COURSE.key, 'seaside')
 })
 
 /** Play a hole the way the generator promises it plays: the drive set up, then at the green. */

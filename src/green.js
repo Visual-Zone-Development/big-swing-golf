@@ -4,6 +4,9 @@
 // imports nothing. Any other putting surface (a mini golf hole, minigolf.js) can stand in for a
 // green by giving its own reach(x, z), height(x, z) and surface(x, z).
 
+/** How far above its surface a green's mesh is drawn (scenery.js), so its fringe never flickers into the ground under it. */
+export const GREEN_LIFT = 0.012
+
 /** How far out from the middle a point is: < 1 on the green, < 1 + fringe on the fringe. */
 export function greenReach(x, z, G) {
   if (G.reach) return G.reach(x, z)

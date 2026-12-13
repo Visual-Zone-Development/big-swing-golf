@@ -12,6 +12,7 @@ import { fairwayHalf, groundHeight, landHeight, lieAt, SEA_LEVEL, surfaceAt } fr
 import { ALL_HOLES, APRON, DEF, FAIRWAY_HALF, ellipseReach, LAND, trapOutline } from './course.js'
 import { shoreDistance } from './links.js'
 import { GREEN, greenReach, puttHeight, slopeAt } from './putting.js'
+import { GREEN_LIFT } from './green.js'
 import { createTufts, grassMaterial, grassUVs, setGrassDetail } from './grass.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { createSea } from './sea.js'
@@ -1025,7 +1026,7 @@ function puttingGreen(G = GREEN) {
   const stripeA = new THREE.Color('#86e05c')
   const stripeB = new THREE.Color('#79d34f')
   const fringe = new THREE.Color('#5fbd45')
-  const lift = 0.012 // just above the range, so the fringe's edge doesn't flicker into it
+  const lift = GREEN_LIFT // just above the range, so the fringe's edge doesn't flicker into it
   const point = (r, k) => {
     const a = (k / SEG) * Math.PI * 2
     const x = G.x + Math.cos(a) * G.rx * r

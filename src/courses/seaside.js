@@ -281,12 +281,10 @@ export default {
   color: '#1f9fd6',
   blurb: 'Clifftops, a bay of beach huts and a shady valley home to the clubhouse. The sea is never far away.',
   holes,
-  // Two ways round (0.19.0): the front 3 (the round it always was: its bests carry on under
-  // 'seaside') or all nine.
-  routes: [
-    { id: 'front', name: 'Front 3', holes: [0, 1, 2], key: 'seaside' },
-    { id: 'all', name: 'All 9', holes: [0, 1, 2, 3, 4, 5, 6, 7, 8] }
-  ],
+  // Played as the front 3 (0.21.0: only 3-hole rounds for now; all nine was its second way round
+  // from 0.19.0, under 'seaside-all'). Its bests carry on under 'seaside'. The back six still
+  // shape the ground.
+  routes: [{ id: 'front', name: '', holes: [0, 1, 2], key: 'seaside' }],
   // The ground the holes are laid on (links.js).
   land: {
     // The shore, north to south: the land is to its west. It runs down from the range's own shore,

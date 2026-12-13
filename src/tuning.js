@@ -62,7 +62,11 @@ export const TUNING = {
   levels: {
     easy: {
       label: 'Easy',
-      sub: 'Gentle swings go far, shots fly straighter, the cup pulls putts in',
+      // What it means, wherever a level is picked: a line (the Line-up's cards, the phones), the
+      // points in full (the pause menu's card), and the meter's for anyone swinging with it.
+      sub: 'Big help: soft swings go far, putts read and given',
+      points: ['A gentle swing hits it full distance', 'Hooks and slices are mostly straightened', 'Putts are read for you, the cup catches firmer putts, and on the course anything inside 5 ft is given'],
+      meterPoint: 'The meter moves slowly, with a wide sweet spot',
       icon: '🐣',
       strength: 'easy',
       assist: 'lots',
@@ -73,7 +77,9 @@ export const TUNING = {
     },
     normal: {
       label: 'Normal',
-      sub: 'Some help straightening shots and reading putts',
+      sub: 'Some help: straighter shots, putts read for you',
+      points: ['A firm swing hits it full distance', 'Hooks and slices are partly straightened', 'Putts are read for you, and on the course anything inside 3 ft is given'],
+      meterPoint: 'The meter at its usual speed and sweet spot',
       icon: '⛳',
       strength: 'normal',
       assist: 'some',
@@ -83,7 +89,9 @@ export const TUNING = {
     },
     pro: {
       label: 'Pro',
-      sub: 'Swing hard and square, read the greens yourself',
+      sub: 'No help: swing hard and square, read greens yourself',
+      points: ['Only a big, fast swing hits it full distance', 'No straightening: the ball goes where the club face points', 'No putt read, a stricter cup, and no putt is ever given'],
+      meterPoint: 'The meter moves fast, with a narrow sweet spot',
       icon: '🏆',
       strength: 'strong',
       assist: 'off',
@@ -201,9 +209,7 @@ export const TUNING = {
     faceShare: 0.9, // the ball starts where the face points, nearly all of it
     aimMax: 25, // degrees either side of the line to the cup
     aimSpeed: 6, // degrees per second while held
-    gimme: 3, // Putting challenge: a ball this close (ft) counts as in, one more putt (each level sets its own)
-    maxPutts: 4, // after this many it's picked up, scoring one more
-    holes: 9,
+    gimme: 3, // the course: a ball this close (ft) counts as in, one more putt (each level sets its own)
     rollSpeed: 1.5, // the ball rolls this much faster than real time
     // The phone's swing reader for a putting stroke (sent as party.public.swing): small and slow.
     reader: { still: 12, start: 15, minBack: 3, reverse: 12, minHit: 20, backMs: 4000, downMs: 2000, axisPrior: 3 }

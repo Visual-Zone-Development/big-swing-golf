@@ -9,6 +9,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { moversAt } from './minigolf.js'
 import { TUNING } from './tuning.js'
 
+/** How far above the hole's surface its felt is drawn (the cup sits just above it: view3d.js). */
+export const FELT_LIFT = 0.002
 const FELT = '#19b39a' // teal felt, so the hole stands out from the range's grass
 const FELT_RAMP = '#5fdcc0'
 const FELT_DECK = '#13998a'
@@ -73,7 +75,7 @@ export function buildMiniHole(H) {
     return H.height(x, z) > H.base + 0.05 ? FELT_DECK : FELT
   }
   const corner = (x, z) => {
-    pos.push(x, H.height(x, z) + 0.002, -z)
+    pos.push(x, H.height(x, z) + FELT_LIFT, -z)
   }
   for (let i = 0; i < nx; i++) {
     for (let j = 0; j < nz; j++) {

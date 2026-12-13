@@ -2,7 +2,7 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <!-- Big Swing Golf's phone screen: the phone is the club. On your turn: pick a club, aim with
+    <!-- Big Swing Golf's phone screen: the phone is the club. On your turn: swipe the club card to pick a club, aim with
          ◀ ▶, then hold SET with your thumbs (phone held like a club grip, screen facing you,
          top pointing at the ball) and swing. createSwingReader() reads the swing from the gyro
          at the full sensor rate and sends { shot: { speed, peak, face, path, back, tempo, hand } }
@@ -23,41 +23,88 @@
       main.ask { padding-bottom: 110px; }
       .bar { display: flex; align-items: center; gap: 10px; font-weight: 800; }
       .dot { width: 18px; height: 18px; border-radius: 50%; border: 3px solid #0b1a36; flex: none; background: var(--me, #ffd23f); }
-      .chip { margin-left: auto; padding: 6px 12px; border-radius: 999px; background: #24467d; font-size: 15px; white-space: nowrap; }
-      .chip.on { background: #b6f04a; color: #0b1a36; }
-      .chip.warn { background: #ffd23f; color: #0b1a36; }
-      .chip.bad { background: #ff5c8a; color: #0b1a36; }
-      .card { background: #24467d; border-radius: 20px; padding: 12px 16px; }
       h1 { margin: 0; font-size: 26px; line-height: 1.1; }
-      .hint { margin: 6px 0 0; color: #bcd0f2; font-weight: 600; font-size: 16px; }
-      .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
-      button { font: inherit; font-weight: 800; border: 0; border-radius: 16px; color: #0b1a36; background: #2ad1c9; padding: 12px 16px; min-height: 52px; }
-      button:active { filter: brightness(0.9); }
-      .clubs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 100%; }
-      .clubs button { min-height: 50px; padding: 6px 4px; background: #24467d; color: #fff8ec; font-size: 17px; line-height: 1.05; }
-      .clubs button small { display: block; font-size: 12px; font-weight: 600; color: #bcd0f2; }
-      .clubs button.on { background: #ffd23f; color: #0b1a36; }
-      .clubs button.on small { color: #4a3a00; }
-      .aim { display: flex; gap: 10px; width: 100%; align-items: center; }
-      .aim button { flex: none; width: 76px; font-size: 26px; background: #24467d; color: #fff8ec; }
-      .aim span { flex: 1; text-align: center; font-weight: 800; font-size: 20px; }
-      #set { flex: none; width: min(66vw, 32vh, 290px); aspect-ratio: 1; border-radius: 50%; font-size: 40px; background: radial-gradient(circle at 35% 30%, #c6ff7a, #8fd43a 55%, #5d9e1c); color: #0b1a36; box-shadow: 0 10px 0 #0b1a36; text-shadow: 0 2px 0 rgba(255,255,255,0.35); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
-      #set small { font-size: 16px; margin-top: 6px; }
-      #set.down { transform: translateY(7px) scale(0.97); box-shadow: 0 3px 0 #0b1a36; background: radial-gradient(circle at 35% 30%, #ffe28a, #ffd23f 55%, #d9a514); }
-      #set.hit { background: radial-gradient(circle at 35% 30%, #ff9ab8, #ff5c8a 55%, #c9305e); color: #fff8ec; }
-      #pad { width: min(84vw, 44vh, 360px); aspect-ratio: 0.85; border-radius: 26px; background: #24467d; border: 4px dashed #bcd0f2; display: flex; align-items: center; justify-content: center; text-align: center; color: #bcd0f2; font-weight: 800; padding: 20px; touch-action: none; }
-      #meter { position: relative; width: min(80vw, 340px); height: 16px; border-radius: 8px; background: #0b1a36; overflow: hidden; }
+      .hint { margin: 4px 0 0; color: #bcd0f2; font-weight: 600; font-size: 16px; }
+      .hint:empty { display: none; }
+      .head .hint { white-space: pre-line; }
+      button.round { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; background: #24467d; color: #fff8ec; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+      button.round.big { width: 48px; height: 48px; }
+      button.round svg { fill: none; stroke: #fff8ec; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+      #pause svg { fill: #fff8ec; stroke: none; }
+      /* Your shot: a gold heading. Someone else's: a card with their colour. */
+      .head { display: flex; align-items: center; gap: 14px; }
+      .head h1 { font-size: 32px; color: #ffd23f; }
+      .head .avatar { display: none; }
+      .head.waiting { background: #24467d; border-radius: 22px; padding: 14px 16px; }
+      .head.waiting h1 { color: #fff8ec; font-size: 28px; }
+      .head.waiting .avatar { display: flex; flex: none; width: 52px; height: 52px; border-radius: 50%; align-items: center; justify-content: center; font-weight: 900; font-size: 26px; color: #0b1a36; }
+      .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
+      /* The club carousel: one big card, its neighbours peeking out, ‹ › or a swipe to change. */
+      .carousel { display: flex; align-items: center; gap: 8px; touch-action: pan-y; }
+      .peek { flex: none; width: 40px; height: 92px; border-radius: 14px; background: #24467d; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; color: #bcd0f2; }
+      .peek:empty { visibility: hidden; }
+      .club-card { flex: 1; min-width: 0; height: 112px; border-radius: 24px; background: #ffd23f; color: #0b1a36; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+      .club-card b { font-size: 40px; line-height: 1; }
+      .club-card span { font-size: 17px; font-weight: 700; }
+      .pips { display: flex; justify-content: center; gap: 6px; margin-top: -6px; }
+      .pips i { width: 6px; height: 6px; border-radius: 3px; background: #3d5f96; }
+      .pips i.on { width: 20px; background: #ffd23f; }
+      .putt-card { display: flex; align-items: center; gap: 16px; min-height: 112px; border-radius: 24px; background: #fff8ec; color: #0b1a36; padding: 12px 20px; }
+      .putt-card svg { flex: none; }
+      .putt-card b { display: block; font-size: 32px; line-height: 1.1; }
+      .putt-card span { display: block; font-size: 16px; font-weight: 600; color: #3a4a68; }
+      .aim { display: flex; flex-direction: column; gap: 8px; }
+      .aim-label { display: flex; justify-content: space-between; gap: 10px; padding: 0 4px; }
+      .aim-label span:first-child { font-size: 14px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: #bcd0f2; }
+      .aim-label span:last-child { font-weight: 700; font-size: 16px; text-align: right; }
+      .aim-row { display: flex; align-items: center; gap: 10px; }
+      .aim-track { flex: 1; position: relative; height: 10px; border-radius: 5px; background: #0b1a36; }
+      .aim-mid { position: absolute; left: 50%; top: -6px; width: 2px; height: 22px; background: #3d5f96; }
+      .aim-knob { position: absolute; left: 50%; top: -9px; width: 28px; height: 28px; margin-left: -14px; border-radius: 50%; background: #ffd23f; border: 3px solid #0b1a36; box-sizing: border-box; transition: left 0.08s linear; }
+      #readout { min-height: 22px; font-weight: 800; color: #ffd23f; text-align: center; font-size: 16px; }
+      #feet { font-size: 22px; font-weight: 800; color: #ffd23f; text-align: center; margin-bottom: -6px; }
+      /* SET: wide, in the thumbs' reach at the bottom, with the power bar along its top edge. */
+      #set { position: relative; margin-top: auto; flex: none; width: 100%; height: clamp(150px, 30vh, 250px); border-radius: 40px; overflow: hidden; font-size: 64px; letter-spacing: 2px; background: radial-gradient(circle at 40% 30%, #d6ff8a, #8fd63a 65%, #6cb52a); color: #0b1a36; box-shadow: 0 10px 0 #0b1a36; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+      #set small { font-size: 18px; font-weight: 700; letter-spacing: 0; margin-top: 6px; }
+      #set.down { transform: translateY(7px); box-shadow: 0 3px 0 #0b1a36; background: radial-gradient(circle at 40% 30%, #ffe28a, #ffd23f 60%, #d9a514); }
+      #set.hit { background: radial-gradient(circle at 40% 30%, #ff9ab8, #ff5c8a 60%, #c9305e); color: #fff8ec; }
+      #meter { position: absolute; left: 0; right: 0; top: 0; height: 16px; background: rgba(11, 26, 54, 0.28); }
       #meter .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: #ffd23f; }
-      #feet { margin-top: 6px; font-size: 20px; font-weight: 800; color: #ffd23f; text-align: center; }
-      #meter .mark { position: absolute; top: 0; bottom: 0; width: 5px; margin-left: -2px; border-radius: 3px; background: #fff8ec; box-shadow: 0 0 0 2px #0b1a36; }
-      #readout { min-height: 24px; font-weight: 800; color: #ffd23f; text-align: center; }
-      .scores { display: grid; gap: 6px; }
+      #meter .mark { position: absolute; top: 0; bottom: 0; width: 6px; margin-left: -3px; background: #fff8ec; box-shadow: 0 0 0 2px #0b1a36; }
+      #pad { margin-top: auto; width: 100%; height: clamp(200px, 40vh, 340px); border-radius: 26px; background: #24467d; border: 4px dashed #bcd0f2; display: flex; align-items: center; justify-content: center; text-align: center; color: #bcd0f2; font-weight: 800; padding: 20px; touch-action: none; }
+      /* While someone else is up: the scorecard. */
+      .scores { display: grid; gap: 6px; overflow-y: auto; min-height: 0; }
       .score { display: flex; align-items: center; gap: 10px; background: #24467d; border-radius: 14px; padding: 9px 14px; font-weight: 800; font-size: 19px; }
       .score.turn { outline: 4px solid #ffd23f; }
       .score b { margin-left: auto; font-size: 22px; }
-      .row { display: flex; gap: 10px; }
+      .card-name { margin: 6px 4px 0; font-size: 14px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: #bcd0f2; }
+      .card-table { width: 100%; border-collapse: separate; border-spacing: 0 6px; font-size: 18px; }
+      .card-table th { color: #bcd0f2; font-size: 14px; font-weight: 600; padding: 0 4px; text-align: center; }
+      .card-table th:first-child, .card-table td:first-child { text-align: left; padding-left: 12px; }
+      .card-table td { background: #24467d; text-align: center; padding: 11px 4px; font-weight: 800; }
+      .card-table td:first-child { border-radius: 14px 0 0 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+      .card-table td:last-child { border-radius: 0 14px 14px 0; }
+      .card-table td i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; }
+      .card-table td.done { color: #ffd23f; }
+      .card-table td.todo { color: #5b7fb8; font-weight: 600; }
+      .card-table tr.turn td { box-shadow: inset 0 3px 0 #ffd23f, inset 0 -3px 0 #ffd23f; }
+      .card-table tr.turn td:first-child { box-shadow: inset 3px 3px 0 #ffd23f, inset 0 -3px 0 #ffd23f; }
+      .card-table tr.turn td:last-child { box-shadow: inset -3px 3px 0 #ffd23f, inset 0 -3px 0 #ffd23f; }
+      .row { display: flex; gap: 10px; margin-top: auto; }
       .row button { flex: 1; }
-      .pause { background: #bcd0f2; }
+      .dress { background: #24467d; color: #fff8ec; display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; border-radius: 28px; }
+      #howto { position: absolute; inset: 0; z-index: 7; background: #16305a; display: flex; flex-direction: column; gap: 16px; padding: 22px 18px calc(22px + env(safe-area-inset-bottom, 0px)); overflow-y: auto; }
+      #howto h1 { font-size: 30px; color: #ffd23f; }
+      #howto p { margin: 0; font-size: 20px; line-height: 1.45; }
+      #howto-done { margin-top: auto; background: #b6f04a; font-size: 24px; min-height: 64px; }
+      .bar #name { flex: 1 1 64px; min-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .chip { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 6px 12px; border-radius: 999px; background: #24467d; font-size: 15px; white-space: nowrap; }
+      .chip.on { background: #b6f04a; color: #0b1a36; }
+      .chip.warn { background: #ffd23f; color: #0b1a36; }
+      .chip.bad { background: #ff5c8a; color: #0b1a36; }
+      button { font: inherit; font-weight: 800; border: 0; border-radius: 16px; color: #0b1a36; background: #2ad1c9; padding: 12px 16px; min-height: 52px; }
+      button:active { filter: brightness(0.9); }
+      button:disabled { opacity: 0.35; }
       #again { background: #ffd23f; font-size: 24px; }
       #lineup { position: absolute; inset: 0; z-index: 5; background: #16305a; display: flex; flex-direction: column; gap: 14px; padding: 22px 18px calc(22px + env(safe-area-inset-bottom, 0px)); overflow-y: auto; }
       #lineup h1 { font-size: 30px; color: #ffd23f; }
@@ -101,25 +148,54 @@
       .picker > *, .picker-rows > * { flex-shrink: 0; } /* taller than the phone: scroll, don't squash the rows */
       .picker .level-sub { margin: 8px 2px 0; font-size: 15px; color: #bcd0f2; min-height: 1.2em; }
       #wardrobe-done { margin-top: auto; background: #b6f04a; font-size: 24px; min-height: 64px; }
-      .dress { background: #ffd23f; }
       [hidden] { display: none !important; }
     </style>
   </head>
   <body>
     <main id="main">
-      <div class="bar"><span class="dot"></span><span id="name"></span><span class="chip" id="state">Starting…</span></div>
-      <div class="card"><h1 id="title">Big Swing Golf</h1><p class="hint" id="hint">Look at the TV.</p></div>
+      <div class="bar">
+        <span class="dot"></span><span id="name"></span><span class="chip" id="state">Starting…</span>
+        <button class="round" id="help" aria-label="How to swing">?</button>
+        <button class="round" id="pause" aria-label="Pause"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.5" /><rect x="14" y="4" width="4" height="16" rx="1.5" /></svg></button>
+      </div>
+      <div class="head" id="head">
+        <span class="avatar" id="avatar" aria-hidden="true"></span>
+        <div class="head-words"><h1 id="title">Big Swing Golf</h1><p class="hint" id="hint">Look at the TV.</p></div>
+      </div>
       <div class="stage" id="stage">
-        <div class="clubs" id="clubs"></div>
-        <div class="aim"><button data-aim="-1" aria-label="Aim left">◀</button><span id="aim">Aim straight</span><button data-aim="1" aria-label="Aim right">▶</button></div>
-        <button id="set">SET<small>hold &amp; swing</small></button>
-        <div id="pad" hidden>Pull down, then flick up to swing.<br />Flick left or right of straight to hook or slice.</div>
-        <div id="meter"><div class="fill" id="fill"></div><div class="mark" id="mark" hidden></div></div><div id="feet" hidden></div>
+        <div class="carousel" id="carousel">
+          <button class="round big" id="club-prev" aria-label="Longer club"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
+          <span class="peek" id="peek-prev" aria-hidden="true"></span>
+          <div class="club-card" id="club-card" aria-live="polite"><b id="club-short"></b><span id="club-sub"></span></div>
+          <span class="peek" id="peek-next" aria-hidden="true"></span>
+          <button class="round big" id="club-next" aria-label="Shorter club"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
+        </div>
+        <div class="pips" id="pips" aria-hidden="true"></div>
+        <div class="putt-card" id="putt-card" hidden>
+          <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="26" fill="#2ad1c9" /><path d="M14 20 Q28 24 32 40" fill="none" stroke="#0b1a36" stroke-width="3" stroke-dasharray="4 4" stroke-linecap="round" /><circle cx="33" cy="42" r="5" fill="#0b1a36" /></svg>
+          <div><b id="putt-ft"></b><span id="putt-line"></span></div>
+        </div>
+        <div class="aim">
+          <div class="aim-label"><span>Aim</span><span id="aim">Aim straight</span></div>
+          <div class="aim-row">
+            <button class="round big" data-aim="-1" aria-label="Aim left"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
+            <div class="aim-track" aria-hidden="true"><i class="aim-mid"></i><i class="aim-knob" id="aim-knob"></i></div>
+            <button class="round big" data-aim="1" aria-label="Aim right"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
+          </div>
+        </div>
         <div id="readout"></div>
+        <div id="feet" hidden></div>
+        <button id="set"><span id="meter"><span class="fill" id="fill"></span><span class="mark" id="mark" hidden></span></span><span id="set-word">SET</span><small id="set-sub">hold &amp; swing</small></button>
+        <div id="pad" hidden>Pull down, then flick up to swing.<br />Flick left or right of straight to hook or slice.</div>
       </div>
       <div class="scores" id="scores"></div>
       <button id="again" hidden>Play again</button>
-      <div class="row" id="playrow"><button class="dress" id="dress">Wardrobe</button><button class="pause" id="pause">Pause</button></div>
+      <div class="row" id="playrow"><button class="dress" id="dress"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7a2 2 0 1 1 2-2M12 7v2L3 16h18l-9-7" /></svg>Wardrobe</button></div>
+      <section id="howto" hidden aria-labelledby="howto-title">
+        <h1 id="howto-title">How to swing</h1>
+        <p id="howto-text"></p>
+        <button id="howto-done">Got it</button>
+      </section>
       <section id="wardrobe" class="picker" hidden aria-labelledby="wardrobe-title">
         <h1 id="wardrobe-title">Dress your bean</h1>
         <div id="wardrobe-slots" class="picker-rows"></div>
@@ -598,6 +674,7 @@
       let aimDir = 0
       let shotSent = false
       let lastRead = ''
+      let shotsHit = 0 // the first shots on this phone say where the how-to is
       const setBtn = $('set')
 
       const pm = createPhoneMotion({
@@ -629,10 +706,11 @@
 
       function hit(shot) {
         shotSent = true
+        shotsHit++
         controller.send({ shot })
         controller.vibrate(45)
         setBtn.classList.add('hit')
-        setBtn.firstChild.textContent = 'HIT!'
+        $('set-word').textContent = 'HIT!'
         const face = Math.abs(shot.face) < 1.5 ? 'square face' : `face ${Math.round(Math.abs(shot.face))}° ${shot.face > 0 ? 'right' : 'left'}`
         const pub = controller.public
         lastRead = `${(pub.putting ?? (pub.mode === 'putting' || pub.mode === 'putts')) ? 'Stroke' : 'Club'} ${shot.speed}°/s · ${face}`
@@ -647,7 +725,7 @@
         shotSent = false
         reader.arm()
         setBtn.classList.add('down')
-        setBtn.firstChild.textContent = 'SWING!'
+        $('set-word').textContent = 'SWING!'
         controller.vibrate(15)
         send()
       })
@@ -656,7 +734,7 @@
         held = false
         reader.disarm()
         setBtn.classList.remove('down', 'hit')
-        setBtn.firstChild.textContent = 'SET'
+        $('set-word').textContent = 'SET'
         if (!shotSent) $('readout').textContent = 'No swing read. Keep holding SET until you hit through the ball.'
         send()
       }
@@ -695,6 +773,7 @@
         const v = (pts[k].y - z.y) / r.height / Math.max(0.016, (z.t - pts[k].t) / 1000)
         const face = (Math.atan2(z.x - low.x, low.y - z.y) * 180) / Math.PI
         controller.send({ flick: { power: round(clamp(v / 5, 0, 1.1), 100), face: round(face) } })
+        shotsHit++
         controller.vibrate(40)
       })
 
@@ -744,6 +823,35 @@
       }
       const me = () => controller.me?.name ?? ''
       $('pause').onclick = () => controller.send(controller.public.paused ? { resume: true } : { pause: true })
+      // How to swing: behind the ? in the top bar, so it isn't on screen every shot.
+      let howtoOpen = false
+      $('help').onclick = () => ((howtoOpen = true), controller.vibrate(10), render())
+      $('howto-done').onclick = () => ((howtoOpen = false), render())
+
+      // The club carousel: ‹ › or a swipe across the card change club (the TV may pick one for
+      // the distance first; any change here is yours).
+      const pickClub = (step) => {
+        const n = controller.public.clubs?.length ?? 0
+        const i = clamp((controller.mine.club ?? 0) + step, 0, n - 1)
+        if (held || i === controller.mine.club) return
+        controller.send({ club: i })
+        controller.vibrate(10)
+      }
+      $('club-prev').onclick = () => pickClub(-1)
+      $('club-next').onclick = () => pickClub(1)
+      let swipe = null
+      $('carousel').addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) return
+        swipe = { x: e.clientX, y: e.clientY }
+      })
+      $('carousel').addEventListener('pointerup', (e) => {
+        if (!swipe) return
+        const dx = e.clientX - swipe.x
+        const dy = e.clientY - swipe.y
+        swipe = null
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) pickClub(dx < 0 ? 1 : -1)
+      })
+      $('carousel').addEventListener('pointercancel', () => (swipe = null))
       // The Wardrobe: a hat, a top and one extra, from the TV's list (public.wardrobe). Each tap
       // goes straight to the TV ({ outfit: { slot: id } }), which dresses your bean on screen and
       // remembers it for next time; your current pick is highlighted from mine.outfit. Below it,
@@ -948,15 +1056,24 @@
       const stalled = () => pm.state === 'on' && performance.now() - pm.last > 500
       let clubsKey = ''
       let scoresKey = ''
+      const el = (tag, cls, text) => {
+        const e = document.createElement(tag)
+        if (cls) e.className = cls
+        if (text !== undefined) e.textContent = text
+        return e
+      }
       function render() {
         const { public: pub, mine, me } = controller
         // You play as one of the Shape crew: their colour, and their name beside yours.
         const golfer = mine.golfer
         document.body.style.setProperty('--me', golfer?.color ?? me.color)
         $('name').textContent = golfer && golfer.name !== me.name ? `${me.name || 'Phone'} · ${golfer.name}` : me.name || 'Phone'
-        const [label, cls] = STATES[stalled() ? 'stalled' : pm.state] ?? [pm.state, '']
+        // The motion chip only when something needs doing: "Motion on" is the normal case.
+        const stateNow = stalled() ? 'stalled' : pm.state
+        const [label, cls] = STATES[stateNow] ?? [pm.state, '']
         $('state').textContent = label
         $('state').className = `chip ${cls}`
+        $('state').hidden = stateNow === 'on'
         $('main').className = pm.state === 'ask' ? 'ask' : ''
         const touch = pm.state.startsWith('touch')
         const mineNow = myTurn()
@@ -966,73 +1083,113 @@
         if (!mineNow && held) letGo()
         if (mineNow && !wasMine) wardrobeOpen = false // your shot: back to the club
         wasMine = mineNow
-        $('title').textContent = pub.paused ? 'Paused' : over ? 'Challenge over' : pub.banner ? pub.banner : mineNow ? (mine.golfer ? `Your shot, ${mine.golfer.name}!` : 'Your shot!') : pub.turnName ? `${pub.turnName} is up` : 'Big Swing Golf'
         // Putting: the putting modes, or a ball on the course's green (the TV says which).
         const putting = pub.putting ?? (pub.mode === 'putting' || pub.mode === 'putts')
+        const waiting = !mineNow && !over && !pub.paused && Boolean(pub.turnName)
+        $('title').textContent = pub.paused ? 'Paused' : over ? (pub.scorecard ? 'Round over' : 'Challenge over') : pub.banner ? pub.banner : mineNow ? (putting ? 'Your putt' : mine.golfer ? `Your shot, ${mine.golfer.name}!` : 'Your shot!') : pub.turnName ? `${pub.turnName} is up` : 'Big Swing Golf'
+        $('head').className = waiting && !pub.banner ? 'head waiting' : 'head'
+        const up = (pub.cards ?? []).find((c) => c.id === pub.turn)
+        $('avatar').textContent = (pub.turnName || '?').slice(0, 1).toUpperCase()
+        $('avatar').style.background = up?.color ?? '#ffd23f'
         $('hint').textContent = over
           ? 'Final scores are on the TV.'
-          : mineNow && putting
-            ? `${mine.putt ? mine.putt + '. ' : ''}${touch ? 'Aim, then pull down on the pad and flick up: a longer flick rolls further.' : mine.puttMark ? 'Hold SET, take it back to the white mark on the bar, then stroke through. The aim already allows for the slope.' : 'Grip it like a putter, screen up at you, top toward the ball. Hold SET: the further back, the further it rolls. Then stroke through.'}`
-            : mineNow
-            ? (pub.called ? `${pub.called.text}! ` : '') +
-              (touch
-                ? 'Pick a club and aim, then pull down on the pad and flick up.'
-                : 'Grip it like a club: screen up at you, top toward the ball. Hold SET, take it back to fill the bar, then swing through.')
+          : mineNow
+            ? [[pub.called ? `${pub.called.text}!` : '', pub.where ?? ''].filter(Boolean).join(' '), shotsHit < 2 ? 'Tap ? for how to swing.' : ''].filter(Boolean).join('\n')
             : pub.ballsLeft
               ? pub.ballsLeft
               : 'Look at the TV.'
+        // How to swing (the ? sheet): for the swing you're about to make.
+        $('howto-title').textContent = putting ? 'How to putt' : 'How to swing'
+        $('howto-text').textContent = touch
+          ? putting
+            ? 'Aim, then pull down on the pad and flick up: a longer flick rolls further.'
+            : 'Pick a club and aim, then pull down on the pad and flick up. Flick left or right of straight to hook or slice.'
+          : putting
+            ? mine.puttMark
+              ? 'Grip it like a putter, screen up at you, top toward the ball. Hold SET, take it back to the white mark on the bar, then stroke through. The aim already allows for the slope.'
+              : 'Grip it like a putter, screen up at you, top toward the ball. Hold SET: the further back, the further it rolls. Then stroke through.'
+            : 'Grip it like a club: screen up at you, top toward the ball. Hold SET, take it back to fill the bar, then swing through. Let go of SET to stop.'
+        $('howto').hidden = !howtoOpen || Boolean(pub.menu)
+        $('help').hidden = !mineNow
         $('stage').hidden = !mineNow
         $('scores').hidden = mineNow // your shot: the club gets the room
         setBtn.hidden = touch
-        $('meter').hidden = touch
         pad.hidden = !touch
+        $('set-sub').textContent = putting ? 'hold & putt' : 'hold & swing'
         renderMenu(pub.menu ?? null)
         renderWardrobe()
-        $('dress').hidden = !mine.outfit
+        $('dress').hidden = !mine.outfit || mineNow
         $('again').hidden = !over || Boolean(pub.menu)
-        $('playrow').hidden = over || !pub.phase || pub.phase === 'menu' || Boolean(pub.menu)
-        $('pause').textContent = pub.paused ? 'Resume' : 'Pause'
+        $('playrow').hidden = over || !pub.phase || pub.phase === 'menu' || Boolean(pub.menu) || mineNow
+        $('pause').hidden = !pub.phase || pub.phase === 'menu' || over
+        $('pause').setAttribute('aria-label', pub.paused ? 'Resume' : 'Pause')
         // Putting with the help: a mark on the bar for how far back to take it.
         $('mark').hidden = !(putting && mine.puttMark)
         if (mine.puttMark) $('mark').style.left = `${Math.min(1, mine.puttMark) * 100}%`
-        $('aim').textContent = !mine.aim ? (putting ? 'Aim at the cup' : 'Aim straight') : `Aim ${Math.abs(mine.aim)}° ${mine.aim > 0 ? 'right' : 'left'}`
+        // Aim: what it is in words, and where it sits between full left and full right.
+        $('aim').textContent = !mine.aim ? (putting ? 'At the cup' : 'Straight') : `${Math.abs(mine.aim)}° ${mine.aim > 0 ? 'right' : 'left'}${putting && mine.puttMark ? ', on the break' : ''}`
+        $('aim-knob').style.left = `${50 + clamp((mine.aim ?? 0) / (pub.aimMax || 30), -1, 1) * 50}%`
         if (mine.last && mine.last !== lastRead) $('readout').textContent = lastRead = mine.last
-        const ck = JSON.stringify([pub.clubs, mine.club])
+        // The putter has no carousel: the putt's read takes its place.
+        const read = putting && mine.putt ? mine.putt.split(' · ') : null
+        $('putt-card').hidden = !read
+        if (read) {
+          $('putt-ft').textContent = read[0]
+          $('putt-line').textContent = read.slice(1).map((x) => x[0].toUpperCase() + x.slice(1)).join(' · ')
+        }
+        const clubs = pub.clubs ?? []
+        $('carousel').hidden = putting || !clubs.length
+        $('pips').hidden = putting || clubs.length < 2
+        const ck = JSON.stringify([clubs, mine.club])
         if (ck !== clubsKey) {
           clubsKey = ck
-          $('clubs').replaceChildren(
-            ...(pub.clubs ?? []).map((c, i) => {
-              const b = document.createElement('button')
-              b.className = i === mine.club ? 'on' : ''
-              b.append(c.short)
-              const sm = document.createElement('small')
-              sm.textContent = c.sub ?? `${c.carry} yd`
-              b.append(sm)
-              b.onclick = () => {
-                if (!held) controller.send({ club: i })
-                controller.vibrate(10)
-              }
-              return b
-            })
-          )
+          const i = clamp(mine.club ?? 0, 0, Math.max(0, clubs.length - 1))
+          const c = clubs[i]
+          $('club-short').textContent = c?.short ?? ''
+          $('club-sub').textContent = c ? (c.sub ?? `${c.name ? c.name + ' · ' : ''}${c.carry} yd`) : ''
+          $('peek-prev').textContent = clubs[i - 1]?.short ?? ''
+          $('peek-next').textContent = clubs[i + 1]?.short ?? ''
+          $('club-prev').disabled = i <= 0
+          $('club-next').disabled = i >= clubs.length - 1
+          $('pips').replaceChildren(...clubs.map((_, k) => el('i', k === i ? 'on' : '')))
         }
-        const key = JSON.stringify([pub.cards, pub.turn])
+        const key = JSON.stringify([pub.cards, pub.turn, pub.scorecard])
         if (key !== scoresKey) {
           scoresKey = key
-          $('scores').replaceChildren(
-            ...(pub.cards ?? []).map((c) => {
-              const d = document.createElement('div')
-              d.className = 'score' + (c.id === pub.turn ? ' turn' : '')
-              const dotEl = document.createElement('span')
-              dotEl.className = 'dot'
-              dotEl.style.background = c.color
-              const total = document.createElement('b')
-              total.textContent = c.score
-              d.append(dotEl, c.name, total)
-              return d
-            })
-          )
+          $('scores').replaceChildren(...(pub.scorecard ? scorecard(pub.scorecard, pub.turn) : scoreList(pub.cards ?? [], pub.turn)))
         }
+      }
+      /** A round's scorecard: strokes per hole, par along the top, whoever's up outlined. */
+      function scorecard(sc, turn) {
+        const t = el('table', 'card-table')
+        const head = el('thead')
+        const holeRow = el('tr')
+        holeRow.append(el('th', '', 'Hole'), ...sc.pars.map((_, i) => el('th', '', String(i + 1))), el('th', '', 'Tot'))
+        const parRow = el('tr')
+        parRow.append(el('th', '', 'Par'), ...sc.pars.map((p) => el('th', '', String(p))), el('th', '', String(sc.pars.reduce((a, b) => a + b, 0))))
+        head.append(holeRow, parRow)
+        const body = el('tbody')
+        for (const r of sc.rows) {
+          const tr = el('tr', r.id === turn ? 'turn' : '')
+          const name = el('td')
+          const dot = el('i')
+          dot.style.background = r.color
+          name.append(dot, r.name)
+          tr.append(name, ...r.holes.map((n) => el('td', n === null ? 'todo' : 'done', n === null ? '–' : String(n))), el('td', '', r.total))
+          body.append(tr)
+        }
+        t.append(head, body)
+        return [el('p', 'card-name', `Scorecard · ${sc.name}`), t]
+      }
+      /** Anything else (the range, the Target challenge, practice): one line each, the score on the right. */
+      function scoreList(cards, turn) {
+        return cards.map((c) => {
+          const d = el('div', 'score' + (c.id === turn ? ' turn' : ''))
+          const dotEl = el('span', 'dot')
+          dotEl.style.background = c.color
+          d.append(dotEl, c.name, el('b', '', c.score))
+          return d
+        })
       }
       let wasStalled = false
       let fillOk = false

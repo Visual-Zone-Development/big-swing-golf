@@ -35,7 +35,6 @@ export function createSfx(audio) {
   let step = 60 / BPM / 2
   let ROOTS = [48, 53, 55, 53] // C, F, G, F
   let voice = 'triangle'
-  let bells = false
   let next = 0
   let n = 0
   let playing = false
@@ -118,12 +117,11 @@ export function createSfx(audio) {
     join() {
       audio.tone({ freq: 660, dur: 0.08, slide: 200, gain: 0.12 })
     },
-    /** A world's own loop ({ roots, bpm, voice, bells }), or null for the resort's. */
+    /** A world's own loop ({ roots, bpm, voice }), or null for the resort's. */
     setMusic(m) {
       step = 60 / (m?.bpm ?? BPM) / 2
       ROOTS = m?.roots ?? [48, 53, 55, 53]
       voice = m?.voice ?? 'triangle'
-      bells = Boolean(m?.bells)
     },
     music(on) {
       if (!ctx) return
@@ -139,8 +137,6 @@ export function createSfx(audio) {
         const beat = n % 8
         if (beat === 0 || beat === 4) audio.tone({ freq: hz(root - 12), dur: step * 1.4, type: 'triangle', bus: 'music', gain: 0.14, delay })
         if (beat === 2 || beat === 5 || beat === 7) for (const iv of [12, 16, 19]) audio.tone({ freq: hz(root + iv), dur: step * 0.5, type: voice, bus: 'music', gain: 0.035, delay })
-        // Sleigh-bell sparkle on the off-beats (a snowy world).
-        if (bells && beat % 2) audio.tone({ freq: hz(root + 36 + (beat % 4 === 1 ? 7 : 12)), dur: 0.05, type: 'sine', bus: 'music', gain: 0.025, delay })
         audio.noise({ dur: 0.02, bus: 'music', gain: beat % 2 ? 0.02 : 0.012, delay })
         next += step
         n++

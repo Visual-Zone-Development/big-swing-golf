@@ -102,6 +102,11 @@ export function distToLine(x, z, pts) {
 
 /** Half the width of a mown fairway (m), and how far round a green its apron is mown (in reach). */
 export const FAIRWAY_HALF = 16
+/**
+ * A hole's mown lines: its fairway, and its `alt` if it has one (a second fairway, 0.22.0: a split
+ * fairway's other side, or a bail-out apron short of a hazard). Lies, ground and scenery use both.
+ */
+export const mownLines = (h) => [h.fairway, h.alt ?? []].filter((l) => l.length)
 export const APRON = 1.75
 
 /** A hole's length in yards, along its fairway from the tee to the pin (straight, on a par 3). */

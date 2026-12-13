@@ -18,13 +18,15 @@
  */
 const holes = [
   {
-    // Along the clifftop out to the headland, bending right, the sea all down the right and the
-    // lighthouse behind the green.
+    // Out along the clifftop to the lighthouse, with a cove of the sea cut into the corner (0.22.0).
+    // Safe: a 3-wood to the left of the cove and a short iron round it. Bold: a 200 m carry straight
+    // over the water to the headland's own strip of fairway, leaving a wedge. Short of it is the beach.
     name: 'Lighthouse Point',
     par: 4,
     tee: { x: -95, z: -366 },
-    via: { x: 112, z: -267 }, // where a full drive comes down, round the bend
-    fairway: [{ x: -95, z: -366 }, { x: 23, z: -298 }, { x: 151, z: -253 }],
+    via: { x: 46, z: -229 }, // the safe drive (a 3-wood), left of the cove
+    fairway: [{ x: -95, z: -366 }, { x: 46, z: -229 }, { x: 151, z: -253 }],
+    alt: [{ x: 102, z: -282 }, { x: 151, z: -253 }], // the headland, for a drive over the cove
     green: {
       x: 151,
       z: -253,
@@ -40,23 +42,25 @@ const holes = [
     },
     cup: { x: 154, z: -251 },
     sand: [
-      { x: 5, z: -277, rx: 13.5, rz: 7, rot: 28 }, // left of where drives land
+      { x: 55, z: -200, rx: 8, rz: 5, rot: -5 }, // through the corner, for a drive that runs on
       { x: 129, z: -240, rx: 8.5, rz: 5, rot: 35 }, // short left of the green
       { x: 174, z: -247, rx: 5, rz: 8.5, rot: 0 } // beyond it
     ],
     water: []
   },
   {
-    // From the headland across the bay to a green on the beach, the huts behind it.
+    // From the headland across the bay to a long green across the beach, the huts behind it
+    // (0.22.0). The cup is on its right end, tucked behind a bunker on the beach side: go at it, or
+    // play to the open left end and face a long putt.
     name: 'Beach Hut Bay',
     par: 3,
     tee: { x: 147, z: -220 },
     fairway: [],
     green: {
-      x: 23,
-      z: -161,
-      rx: 12,
-      rz: 11,
+      x: 18,
+      z: -163,
+      rx: 9.5,
+      rz: 19,
       fringe: 0.22,
       base: 0.35,
       tilt: [0.014, 0.008], // rises away from the tee, toward the huts
@@ -65,22 +69,25 @@ const holes = [
         { x: -4, z: 3, h: -0.09, r: 3 }
       ]
     },
-    cup: { x: 21, z: -160 },
+    cup: { x: 19, z: -153 },
     // The beach between the bay and the green is the shore's own sand (links.js), wider here.
     sand: [
-      { x: 2, z: -145, rx: 7.5, rz: 4.6, rot: -30 }, // a pot bunker behind
-      { x: 5, z: -174, rx: 6, rz: 4.2, rot: 40 } // and one short left
+      { x: 36, z: -150, rx: 5, rz: 9, rot: 0 }, // in front of the pin
+      { x: -3, z: -150, rx: 6, rz: 4, rot: 60 }, // behind it
+      { x: 2, z: -187, rx: 6, rz: 4.2, rot: 40 } // off the open end
     ],
     water: []
   },
   {
-    // Back inland down a valley between the hills, bending left, to a green by the clubhouse
-    // with a pond across its front.
+    // Back inland to a green by the clubhouse with a pond across its right front (0.22.0): two
+    // roads with trees between. The low road bends round to the right, wide, then over the pond.
+    // The short road goes straight at it between two bunkers, with a clear look at the green.
     name: 'Shady Hill',
     par: 4,
     tee: { x: -25, z: -132 },
-    via: { x: -120, z: -236 }, // a lay-up past the bend, short of the pond; the pin is a driver away over the hill
+    via: { x: -120, z: -236 }, // the low road: a lay-up past the bend, short of the pond
     fairway: [{ x: -25, z: -132 }, { x: -118, z: -207 }, { x: -123, z: -326 }],
+    alt: [{ x: -25, z: -132 }, { x: -123, z: -326 }], // the short road
     green: {
       x: -123,
       z: -326,
@@ -97,10 +104,13 @@ const holes = [
     cup: { x: -125, z: -328 },
     sand: [
       { x: -138, z: -203, rx: 7.5, rz: 13.5, rot: -35 }, // on the outside of the bend
+      { x: -68, z: -258, rx: 9, rz: 4.5, rot: -127 }, // the short road's pair, either side of where drives land
+      { x: -93, z: -232, rx: 8, rz: 4.5, rot: -127 },
       { x: -99, z: -329, rx: 5, rz: 9, rot: 0 }, // left of the green
       { x: -130, z: -348, rx: 8.5, rz: 4.6, rot: 0 } // behind it
     ],
-    water: [{ x: -136, z: -288, rx: 23, rz: 12, rot: 0 }] // carry it, lay up, or skirt it on the left
+    water: [{ x: -136, z: -288, rx: 23, rz: 12, rot: 0 }], // carry it from the low road
+    trees: [{ x: -99, z: -222 }, { x: -95, z: -219 }, { x: -91, z: -214 }, { x: -87, z: -209 }] // between the roads
   },
   // ---- the back six (0.19.0): out from the clubhouse along the cliff, round the far hills, home ----
   {
@@ -288,11 +298,11 @@ export default {
   // The ground the holes are laid on (links.js).
   land: {
     // The shore, north to south: the land is to its west. It runs down from the range's own shore,
-    // cuts in for the bay, out round the headland (the lighthouse is on its tip), and back along
-    // the cliff the first hole follows.
+    // cuts in for the bay, out round the headland (the lighthouse is on its tip), in again for the
+    // cove in the first hole's corner (0.22.0), and back along the cliff.
     coast: [
       [83, -40], [80, -107], [70, -139], [60, -161], [60, -184], [83, -203], [115, -207], [151, -200], [193, -203], [220, -221], [220, -252], [180, -273],
-      [118, -293], [37, -330], [-36, -388], [-91, -500], [-150, -640], [-150, -1200]
+      [109, -298], [86, -289], [62, -272], [31, -281], [1, -311], [-24, -329], [-36, -350], [-33, -377], [-36, -388], [-91, -500], [-150, -640], [-150, -1200]
     ],
     // Soft mounds { x, z, rx, rz, h }. The holes' valleys are cut through them.
     hills: [
@@ -300,7 +310,7 @@ export default {
       { x: -52, z: -222, rx: 44, rz: 56, h: 12 }, // inside the third hole's bend
       { x: -190, z: -268, rx: 44, rz: 62, h: 15 }, // west of the pond
       { x: -84, z: -92, rx: 66, rz: 30, h: 9 }, // between the course and the range
-      { x: 60, z: -250, rx: 46, rz: 26, h: 5 }, // a low rise inside the first hole's bend
+      { x: 60, z: -250, rx: 46, rz: 26, h: 5 }, // a low rise on the headland's neck
       { x: -200, z: -420, rx: 60, rz: 60, h: 14 } // behind the clubhouse
     ],
     rolls: 0.7, // gentle rolls off the mown ground (× about 0–1.8 m)

@@ -108,7 +108,7 @@ test('while SET is held the TV sees it, and the live swing angle', async () => {
 
 test('choosing a club and aiming reach the TV', async () => {
   await open()
-  await page.locator('#clubs button').nth(1).click()
+  await page.locator('#club-next').click()
   assert.ok((await page.evaluate(() => window.__sent)).some((d) => d.club === 1))
   const right = page.locator('[data-aim="1"]')
   const box = await right.boundingBox()
@@ -226,7 +226,7 @@ test('in the Target challenge the phone says which green is called: on your shot
   const called = { yards: 135, mult: 2, color: '#ffd23f', text: 'Go for the 135 yd · ×2 green' }
   const errors = await open({ mode: 'targets', called, ballsLeft: 'Bo: ball 3 of 10 · the 175 yd · ×2.5' })
   await page.evaluate(() => window.controller.emit('update', window.controller))
-  assert.match(await page.locator('#hint').textContent(), /^Go for the 135 yd · ×2 green! /)
+  assert.match(await page.locator('#hint').textContent(), /^Go for the 135 yd · ×2 green!\n/)
   await page.evaluate(() => {
     window.controller.mine.active = false
     window.controller.emit('update', window.controller)
@@ -242,9 +242,18 @@ test('on the putting green the phone shows the putter and the read, and a puttin
     window.controller.mine.putt = '18 ft · uphill 3 in'
     window.controller.emit('update')
   })
-  assert.match(await page.locator('#clubs').textContent(), /PTputter/)
-  assert.match(await page.locator('#hint').textContent(), /^18 ft · uphill 3 in\. Grip it like a putter/)
-  assert.equal(await page.locator('#aim').textContent(), 'Aim at the cup')
+  // The putter has no carousel: the putt's read takes its place, and the how-to is behind the ?.
+  assert.equal(await page.locator('#carousel').isVisible(), false)
+  assert.equal(await page.locator('#title').textContent(), 'Your putt')
+  assert.equal(await page.locator('#putt-ft').textContent(), '18 ft')
+  assert.equal(await page.locator('#putt-line').textContent(), 'Uphill 3 in')
+  assert.equal(await page.locator('#set-sub').textContent(), 'hold & putt')
+  assert.equal(await page.locator('#aim').textContent(), 'At the cup')
+  await page.locator('#help').click()
+  assert.equal(await page.locator('#howto-title').textContent(), 'How to putt')
+  assert.match(await page.locator('#howto-text').textContent(), /^Grip it like a putter/)
+  await page.locator('#howto-done').click()
+  assert.equal(await page.locator('#howto').isVisible(), false)
   await page.evaluate(() => window.postMessage({ type: 'motion', state: 'on' }, '*'))
   await holdSet()
   const { samples, truth } = simulateSwing({ back: 12, backTime: 0.55, downTime: 0.36, follow: 18, roll: 3, noise: 1, hz: 100 })
@@ -421,6 +430,95 @@ test('a menu of games shows as big cards with a line and an icon each, and a tap
   assert.ok(box.height >= 80, `cards are big enough to hit: ${box.height}px`)
   await page.locator('#menu-items button.card', { hasText: 'The course' }).click()
   assert.deepEqual((await page.evaluate(() => window.__sent)).at(-1), { menu: { id: 'course' } })
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
+test('the club carousel: one big card with its neighbours peeking, ‹ › and a swipe change club, and the ends stop', async () => {
+  const clubs = [['DR', 240], ['3W', 215], ['5i', 175], ['7i', 155]].map(([short, carry]) => ({ short, carry }))
+  const errors = await open({ clubs })
+  const card = async () => [await page.locator('#club-short').textContent(), await page.locator('#club-sub').textContent(), await page.locator('#peek-prev').textContent(), await page.locator('#peek-next').textContent()]
+  assert.deepEqual(await card(), ['DR', '240 yd', '', '3W'])
+  assert.equal(await page.locator('#club-prev').isDisabled(), true) // the driver is the longest
+  assert.equal(await page.locator('.pips i.on').count(), 1)
+  // A swipe left across the card: the next (shorter) club.
+  const box = await page.locator('#club-card').boundingBox()
+  await page.mouse.move(box.x + box.width - 10, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 10, box.y + box.height / 2, { steps: 5 })
+  await page.mouse.up()
+  assert.deepEqual((await page.evaluate(() => window.__sent)).at(-1), { club: 1 })
+  // The TV says which club: the card follows.
+  await page.evaluate(() => {
+    window.controller.mine.club = 3
+    window.controller.emit('update')
+  })
+  assert.deepEqual(await card(), ['7i', '155 yd', '5i', ''])
+  assert.equal(await page.locator('#club-next').isDisabled(), true)
+  await page.locator('#club-prev').click()
+  assert.deepEqual((await page.evaluate(() => window.__sent)).at(-1), { club: 2 })
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
+test('aim shows in words and as a knob between full left and full right', async () => {
+  const errors = await open({ aimMax: 30 })
+  const knob = async () => {
+    const t = await page.locator('.aim-track').boundingBox()
+    const k = await page.locator('#aim-knob').boundingBox()
+    return (k.x + k.width / 2 - t.x) / t.width
+  }
+  assert.equal(await page.locator('#aim').textContent(), 'Straight')
+  assert.ok(Math.abs((await knob()) - 0.5) < 0.02)
+  await page.evaluate(() => {
+    window.controller.mine.aim = -15
+    window.controller.emit('update')
+  })
+  await page.waitForTimeout(150) // the knob slides
+  assert.equal(await page.locator('#aim').textContent(), '15° left')
+  assert.ok(Math.abs((await knob()) - 0.25) < 0.02)
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
+test('your shot is uncluttered: where you are under the heading, the how-to behind ?, no Wardrobe, and the motion chip only when something needs doing', async () => {
+  const errors = await open({ where: 'Hole 1 of 3 · par 4 · 301 yd to the pin' })
+  await page.evaluate(() => {
+    window.controller.mine.outfit = { hat: 'none', top: 'none', acc: 'none' }
+    window.postMessage({ type: 'motion', state: 'on' }, '*')
+  })
+  await page.waitForTimeout(50)
+  await page.evaluate(() => window.controller.emit('update'))
+  assert.equal(await page.locator('#hint').textContent(), 'Hole 1 of 3 · par 4 · 301 yd to the pin\nTap ? for how to swing.')
+  assert.equal(await page.locator('#dress').isVisible(), false)
+  assert.equal(await page.locator('#howto').isVisible(), false)
+  await page.locator('#help').click()
+  assert.match(await page.locator('#howto-text').textContent(), /^Grip it like a club/)
+  await page.locator('#howto-done').click()
+  // No sensors: the chip says so.
+  await page.evaluate(() => window.postMessage({ type: 'motion', state: 'denied' }, '*'))
+  await page.waitForTimeout(50)
+  assert.equal(await page.locator('#state').isVisible(), true)
+  assert.equal(await page.locator('#state').textContent(), 'Motion blocked: touch pad')
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
+test('while someone else is up, a round shows its scorecard: par along the top, strokes per hole, whoever is up outlined, and the Wardrobe', async () => {
+  const scorecard = { name: 'Seaside', pars: [4, 3, 4], hole: 1, rows: [{ id: 'a', name: 'Ada', color: '#ff8a3d', holes: [5, null, null], total: '5' }, { id: 'b', name: 'Bo', color: '#ff5c8a', holes: [4, null, null], total: '4' }] }
+  const errors = await open({ turn: 'b', turnName: 'Bo', scorecard, cards: [{ id: 'b', name: 'Bo', color: '#ff5c8a', score: '4' }], ballsLeft: 'Hole 2 of 3 · Beach Hut Bay · par 3 · Bo is away, 153 yd out' })
+  await page.evaluate(() => {
+    window.controller.mine.active = false
+    window.controller.mine.outfit = { hat: 'none', top: 'none', acc: 'none' }
+    window.controller.emit('update')
+  })
+  assert.equal(await page.locator('#title').textContent(), 'Bo is up')
+  assert.equal(await page.locator('#avatar').textContent(), 'B')
+  assert.equal(await page.locator('.card-name').textContent(), 'Scorecard · Seaside')
+  const rows = await page.locator('.card-table tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent)))
+  assert.deepEqual(rows, [['Hole', '1', '2', '3', 'Tot'], ['Par', '4', '3', '4', '11'], ['Ada', '5', '–', '–', '5'], ['Bo', '4', '–', '–', '4']])
+  assert.equal(await page.locator('.card-table tr.turn').textContent(), 'Bo4––4')
+  assert.equal(await page.locator('#dress').isVisible(), true)
   assert.deepEqual(errors, [])
   await page.close()
 })

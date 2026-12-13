@@ -3,7 +3,7 @@
 // it for the holes. Plain numbers (no drawing), shared by the ball's physics and the scenery through
 // terrain.js. Game space: x right of the range's tee, z downrange, metres; the course lies at z
 // below about −80.
-import { ALL_HOLES, APRON, DEF, distToLine, ellipseReach, FAIRWAY_HALF, LAND } from './course.js'
+import { ALL_HOLES, APRON, DEF, distToLine, ellipseReach, FAIRWAY_HALF, LAND, mownLines } from './course.js'
 import { greenReach } from './green.js'
 
 /** Where the range's ground gives way to the course's: all range above FROM, all course below TO. */
@@ -68,7 +68,7 @@ export function beachWidth(x, z) {
 export function mownDistance(x, z) {
   let d = Infinity
   for (const h of ALL_HOLES) {
-    if (h.fairway.length) d = Math.min(d, distToLine(x, z, h.fairway) - FAIRWAY_HALF)
+    for (const line of mownLines(h)) d = Math.min(d, distToLine(x, z, line) - FAIRWAY_HALF)
     d = Math.min(d, (greenReach(x, z, h.green) - APRON) * Math.min(h.green.rx, h.green.rz))
     d = Math.min(d, Math.hypot(x - h.tee.x, z - h.tee.z) - 6)
     for (const e of [...h.sand, ...h.water, ...(h.patches ?? [])]) d = Math.min(d, (ellipseReach(x, z, e) - 1) * Math.min(e.rx, e.rz) - 2)
@@ -147,11 +147,6 @@ export function pondDip(x, z) {
  * shore) | 'hill' | 'rough'.
  */
 export function linksLie(x, z) {
-  // A course can call its own lies by other names: the snow course's rough and hills are deep snow.
-  const lie = builtInLie(x, z)
-  return DEF.lieMap?.[lie] ?? lie
-}
-function builtInLie(x, z) {
   const shore = shoreDistance(x, z)
   if (shore < -1.5) return 'water'
   for (const h of ALL_HOLES) for (const e of h.water) if (ellipseReach(x, z, e) < 1) return 'water'
@@ -159,7 +154,7 @@ function builtInLie(x, z) {
   // The course's own lies (ice, lava…): patches named in its holes.
   for (const h of ALL_HOLES) for (const e of h.patches ?? []) if (ellipseReach(x, z, e) < 1) return e.lie
   for (const h of ALL_HOLES) {
-    if (h.fairway.length && distToLine(x, z, h.fairway) < FAIRWAY_HALF) return 'fairway'
+    if (mownLines(h).some((line) => distToLine(x, z, line) < FAIRWAY_HALF)) return 'fairway'
     if (greenReach(x, z, h.green) < APRON) return 'fairway'
   }
   if (shore < beachWidth(x, z)) return 'sand'

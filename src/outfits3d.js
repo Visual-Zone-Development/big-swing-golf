@@ -1,4 +1,4 @@
-// Wardrobe pieces built in code (0.19.0), for the snow and volcano courses: a bobble hat, a woolly
+// Wardrobe pieces built in code (0.19.0), first made for the snow and volcano courses: a bobble hat, a woolly
 // scarf and earmuffs; a pith helmet and explorer goggles. Each is built once in its own space
 // (+z is the bean's front, y up, metres, roughly a bean's head size) and then fitted to a bean:
 // the sculpted beans through the kit's PROPS (beans.js fits it by width and height), the

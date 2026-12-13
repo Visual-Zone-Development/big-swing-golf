@@ -3,8 +3,9 @@
   "id": "big-swing-golf",
   "name": "Big Swing Golf",
   "description": "Your phone is the golf club: pick a club, aim, hold SET and swing for real, and your bean golfer, dressed the way you like, drives the ball down a seaside resort range. Club speed sets the distance, the club face at impact decides between a pure straight shot, a draw or a big slice. On the putting green, rock it like a putter and read the break. 1–4 players take turns on their own phones, or with controllers, keyboard, mouse or touch.",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "whatsNew": {
+    "0.22.0": "A cleaner phone screen: one big club card you swipe, an aim track, a wide SET button, where you are on the hole, a ? for how to swing, and a real scorecard. Every hole on Seaside and Ember Isle now has a safe way and a bold way: carry the cove on Lighthouse Point, take on the lava or the vents, or play round. The snow course is gone.",
     "0.21.0": "Courses are three holes a round for now, and the Putting challenge is gone (putting practice stays). Changing your level now tells you what it does. Fixed: the hole no longer sinks into the green when you putt, and the putting view looks down on it."
   },
   "entry": {

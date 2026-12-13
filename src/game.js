@@ -501,7 +501,7 @@ const targetFrom = (spot, s) => (isCourse() && hole().via && Math.hypot(spot.x -
 /** In sand (a bunker or a beach): every club but the sand wedge loses a third of its distance. */
 /** How the ball lies for the next full shot (links.js lieRule: its carry, whether it's a penalty). */
 const lieOf = (s) => lieRule(lieAt(s.ball.x, s.ball.z), TUNING.ball, CLUBS[0])
-/** A lie that cuts the next shot's carry (sand on Seaside; a course's own, like deep snow). */
+/** A lie that cuts the next shot's carry (sand on Seaside, or a course's own). */
 const inSand = (s) => isCourse() && Boolean(s?.ball) && s.strokes > 0 && lieOf(s).carry < 1 // (teed up, it's always a clean lie)
 const sandCarry = (s, club) => (inSand(s) && club.id !== 'sw' ? lieOf(s).carry : 1)
 /** The course: a seat on the tee of the hole being played, nothing played. */
@@ -1568,6 +1568,14 @@ function publish() {
   // Target challenge: the green called for this ball, for every phone.
   const cg = calledGreen(s)
   party.public.called = cg ? { yards: cg.yards, mult: cg.mult, color: cg.color, text: `Go for the ${calledText(cg)} green` } : null
+  // The phone's club screen (0.22.0): a line under "Your shot" saying where you are, how far its
+  // aim slider reaches, and on a round a scorecard (strokes per hole) for the waiting screen.
+  party.public.where = isMini() && s?.ball ? `Hole ${state.hole + 1} of ${MINI.length} · par ${miniHole().par}` : isCourse() && s?.ball ? `Hole ${state.hole + 1} of ${HOLES.length} · par ${hole().par} · ${Math.round(yardsToPin(s.ball, s.cup))} yd to the pin` : isTargets() && s ? `Ball ${Math.min(TUNING.targets.balls, s.shots.length + 1)} of ${TUNING.targets.balls}` : ''
+  party.public.aimMax = isMini() ? TUNING.mini.aimMax : isPutting() ? PT.aimMax : TUNING.range.aimMax
+  const holes = isMini() ? MINI : isCourse() ? HOLES : null
+  party.public.scorecard = holes
+    ? { name: isMini() ? 'Mini golf' : DEF.name, pars: holes.map((h) => h.par), hole: state.hole, rows: state.seats.map((x) => ({ id: x.id, name: x.name, color: x.color, holes: holes.map((_, i) => x.card[i] ?? null), total: scoreText(x) })) }
+    : null
   party.public.ballsLeft = isMini() && s?.ball ? `Hole ${state.hole + 1} of ${MINI.length} · ${miniHole().name} · par ${miniHole().par} · ${s.name} is away` : isTargets() && s ? `${s.name}: ball ${Math.min(TUNING.targets.balls, s.shots.length + 1)} of ${TUNING.targets.balls}${cg ? ` · the ${calledText(cg)}` : ''}` : isCourse() && s?.ball ? `Hole ${state.hole + 1} of ${HOLES.length} · ${hole().name} · par ${hole().par} · ${s.name} is away, ${Math.round(yardsToPin(s.ball, s.cup))} yd out` : ''
   // Every phone gets its own view, seated or not (a phone that joins mid-game sees it at once).
   for (const p of party.players) {
@@ -2105,9 +2113,11 @@ function coursePicture(def, route = routesOf(def)[0]) {
     g.strokeStyle = h.fairway.length ? '#7fd957' : 'rgba(255,255,255,0.5)'
     g.lineWidth = h.fairway.length ? Math.max(5, 32 * k) : 2
     if (!h.fairway.length) g.setLineDash([4, 5])
-    g.beginPath()
-    line.forEach((p, j) => g[j ? 'lineTo' : 'moveTo'](...to(p)))
-    g.stroke()
+    for (const l of [line, ...(h.alt ? [h.alt] : [])]) {
+      g.beginPath()
+      l.forEach((p, j) => g[j ? 'lineTo' : 'moveTo'](...to(p)))
+      g.stroke()
+    }
     g.setLineDash([])
     for (const e of h.sand) blob(e, '#f1dfa6')
     for (const e of h.water) blob(e, '#2f96d8')

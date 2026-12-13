@@ -31,7 +31,7 @@ test('the course is three holes, par 11, on its own ground south of the range: e
     assert.ok(groundHeight(h.cup.x, h.cup.z) > 0.1, `${h.name}: raised`)
     const yd = holeYards(h)
     if (h.par === 3) assert.ok(yd >= 120 && yd <= 200, `${h.name}: ${yd} yd`)
-    else assert.ok(yd >= 240 && yd <= 320, `${h.name}: ${yd} yd`)
+    else assert.ok(yd >= 240 && yd <= 340, `${h.name}: ${yd} yd`)
     // The ground round the green is level (its apron), so the green's own shape is all there is.
     for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
       const e = 1 + h.green.fringe
@@ -64,24 +64,29 @@ test('every hole has sand, the third has a pond, and the traps lie as they shoul
   assert.equal(lieAt(-110, -288), 'fairway')
 })
 
-test('the first hole runs along the sea and the second is played across the bay', () => {
-  // Right of the first fairway (south-east of it) is the sea, all the way along.
-  for (const t of [0.3, 0.6, 0.9]) {
-    const [a, b] = [FIRST.fairway[0], FIRST.fairway[2]]
-    const [x, z] = [a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t]
-    const len = Math.hypot(b.x - a.x, b.z - a.z)
-    const [rx, rz] = [(b.z - a.z) / len, -(b.x - a.x) / len] // to the right of the line of play
-    assert.equal(lieAt(x + rx * 70, z + rz * 70), 'water', `70 m right of the fairway, ${Math.round(t * 100)}% along`)
-    assert.ok(shoreDistance(x, z) > FAIRWAY_HALF, 'the fairway itself is dry')
+test('the first hole runs along the sea, and its bold line is a carry over the cove', () => {
+  // Right of each leg of the first fairway (south-east of it) is the sea, all the way along,
+  // and the fairway itself stays dry.
+  for (const [a, b] of [[FIRST.fairway[0], FIRST.fairway[1]], [FIRST.fairway[1], FIRST.fairway[2]]]) {
+    for (const t of [0.3, 0.6, 0.9]) {
+      const [x, z] = [a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t]
+      const len = Math.hypot(b.x - a.x, b.z - a.z)
+      const [rx, rz] = [(b.z - a.z) / len, -(b.x - a.x) / len] // to the right of the line of play
+      assert.equal(lieAt(x + rx * 90, z + rz * 90), 'water', `90 m right of the fairway, ${Math.round(t * 100)}% along`)
+      assert.ok(shoreDistance(x, z) > FAIRWAY_HALF, `the fairway itself is dry at ${Math.round(x)}, ${Math.round(z)}`)
+    }
   }
+  // The straight line from tee to green crosses the cove: that is the bold way.
+  const cove = [0.3, 0.4, 0.5, 0.6].filter((t) => lieAt(FIRST.tee.x + (FIRST.cup.x - FIRST.tee.x) * t, FIRST.tee.z + (FIRST.cup.z - FIRST.tee.z) * t) === 'water')
+  assert.ok(cove.length >= 2, 'the straight line is over the cove')
   // Most of the second hole's line is over water.
   let wet = 0
   for (let i = 1; i < 20; i++) if (lieAt(BAY.tee.x + ((BAY.cup.x - BAY.tee.x) * i) / 20, BAY.tee.z + ((BAY.cup.z - BAY.tee.z) * i) / 20) === 'water') wet++
   assert.ok(wet >= 8, `${wet} of 19 points along the line are water`)
 })
 
-test('the first hole: a drive down the fairway finds it, and the club the game picks from there gets onto the green', () => {
-  const drive = play(FIRST.tee, FIRST.via, FIRST.cup, { power: 1, club: CLUBS[0] })
+test('the first hole: the club the game picks for the corner finds the fairway, and the club it picks from there gets onto the green', () => {
+  const drive = play(FIRST.tee, FIRST.via, FIRST.cup)
   assert.equal(lieAt(drive.rest.x, drive.rest.z), 'fairway')
   const from = { x: drive.rest.x, z: drive.rest.z }
   const approach = play(from, FIRST.cup, FIRST.cup)
@@ -224,5 +229,5 @@ test('a bunker or a pond has an irregular edge, lies on level ground and keeps o
   assert.equal(lieAt(50, -168), 'sand')
   assert.ok(groundHeight(50, -168) < 0 && groundHeight(50, -168) > SEA_LEVEL)
   assert.ok(groundHeight(58, -168) < groundHeight(46, -168), 'lower toward the bay')
-  assert.equal(lieAt(40, -165), 'fairway', 'the green’s apron is still mown')
+  assert.equal(lieAt(30, -163), 'fairway', 'the green’s apron is still mown')
 })

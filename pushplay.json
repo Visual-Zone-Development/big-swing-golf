@@ -10,7 +10,8 @@
   },
   "art": {
     "cover": "art/cover.svg",
-    "hero": "art/hero.svg"
+    "hero": "art/hero.svg",
+    "landscape": "art/landscape.svg"
   },
   "controls": "gamepad",
   "inputs": [
